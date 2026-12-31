@@ -735,7 +735,18 @@
     const openBtn = e.target.closest(".open-case-btn");
     if (openBtn) {
       openCase(openBtn.dataset.cid, openBtn.dataset.ay);
+      return;
     }
+    const zoomBtn = e.target.closest("[data-zoom-src]");
+    if (zoomBtn) {
+      document.getElementById("lbImg").src = zoomBtn.dataset.zoomSrc;
+      document.getElementById("lbImg").alt = zoomBtn.dataset.zoomCap || "Screenshot";
+      document.getElementById("lbCaption").textContent = zoomBtn.dataset.zoomCap || "Screenshot";
+      document.getElementById("dlgLightbox").showModal();
+    }
+  });
+  document.getElementById("closeLightboxBtn").addEventListener("click", () => {
+    document.getElementById("dlgLightbox").close();
   });
 
   // Top navigation

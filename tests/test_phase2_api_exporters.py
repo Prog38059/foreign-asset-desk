@@ -52,6 +52,22 @@ def test_health_index_and_template(api_env):
     wb = openpyxl.load_workbook(io.BytesIO(r_tpl.content))
     assert {"Entity_Info", "Transactions", "Closing_Summary", "Instructions"}.issubset(wb.sheetnames)
 
+    # Phase 3: verify all 7 Visual Guide screenshots are served properly
+    for img in (
+        "01_dashboard.png",
+        "02_recon_gates.png",
+        "03_table_a3.png",
+        "04_table_a2.png",
+        "05_cg_os_ftc.png",
+        "06_fastds_2026.png",
+        "07_settings_branding.png",
+    ):
+        r_img = client.get(f"/static/guide/{img}")
+        assert r_img.status_code == 200, img
+        assert r_img.headers.get("content-type", "").startswith("image/png")
+        assert r_img.content.startswith(b"\x89PNG")
+        assert f"/static/guide/{img}" in r_idx.text
+
 
 def test_full_api_workflow_branding_lock_rollforward_and_exports(api_env, tmp_path: Path):
     client, data_root = api_env

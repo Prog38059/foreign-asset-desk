@@ -217,11 +217,16 @@ def compute_itr3(
     cy_sold = [s for s in cy_ledger.sold_matches if rules.cy_start <= s.sale_date <= rules.cy_end]
     cy_open = cy_ledger.open_lots
 
-    # Check purchase fills vs OHLC daily range (sanity flag!)
+    # Check purchase fills vs OHLC daily range (sanity flag, deduped by date+price!)
+    seen_fill_warns: set[tuple[dt.date, Decimal]] = set()
     for t in data.transactions:
         if t.tx_type in (TxType.BUY, TxType.DRIP) and rules.cy_start <= t.tx_date <= rules.cy_end:
+            key_fp = (t.tx_date, t.unit_price)
+            if key_fp in seen_fill_warns:
+                continue
             bar = ohlc_store.get_bar(ticker, t.tx_date)
             if bar and not (bar.low - Decimal("0.10") <= t.unit_price <= bar.high + Decimal("0.10")):
+                seen_fill_warns.add(key_fp)
                 warnings.append(
                     f"Fill price {t.unit_price} on {t.tx_date} outside OHLC [{bar.low}, {bar.high}] "
                     "(verify execution vs. posting date)."

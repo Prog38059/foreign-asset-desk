@@ -232,8 +232,8 @@
       <section id="view-guide" hidden>
         <div class="page-head">
           <div>
-            <h1>Step-by-Step Office Guide</h1>
-            <p>End-to-end ITR-3 Schedule FA, CG, OS, Form 67 &amp; FAST-DS 2026 workflow. Automated real-app screenshots will be embedded in Phase 3.</p>
+            <h1>Illustrated Office Walkthrough</h1>
+            <p>Real screenshots using anonymized demo data (<code>Sample Taxpayer</code> / <code>DEMO-0001-FC</code>). Click any screenshot to enlarge.</p>
           </div>
         </div>
         <div class="callout info">
@@ -244,12 +244,103 @@
           FAST-DS 2026 deadline announced extended to <strong>31-Jan-2027</strong> (verify formal CBDT gazette notification amending Notif. 114/2026).
         </div>
         <div id="guideSteps">
-          <div class="guide-step"><div class="step-num">1</div><div><strong>Upload Statement (+ New Client-Year)</strong><p style="margin:0.2rem 0 0;color:var(--muted);">Choose a Morgan Stanley at Work / Solium Capital ULC PDF or the downloaded Generic Excel Template (Fidelity, Schwab, E*TRADE, IBKR, RSU, ESPP, Splits). Original files stay safely inside <code>ForeignAssetDesk_Data/clients/</code>.</p></div></div>
-          <div class="guide-step"><div class="step-num">2</div><div><strong>Verify All 5 Hard Reconciliation Gates (Tab 1)</strong><p style="margin:0.2rem 0 0;color:var(--muted);">Exports and Finalize &amp; Lock remain strictly blocked until Units (G1), Book Value (G2), Cash Ledger (G3), Dividend/WHT (G4), and Sale Proceeds (G5) all show green PASS badges.</p></div></div>
-          <div class="guide-step"><div class="step-num">3</div><div><strong>1-Click Copy for Winman (Tabs 2, 3 &amp; 4)</strong><p style="margin:0.2rem 0 0;color:var(--muted);">Use the copy buttons for Table A3 (grouped by acquisition date &amp; status), Table A2 (2-row Dividend + Sale Proceeds split), and Form 67 Relief u/s 90. Enter the client's Average Tax Rate % for exact Rule 128(5) FTC.</p></div></div>
-          <div class="guide-step"><div class="step-num">4</div><div><strong>Review FAST-DS 2026 &amp; BMA ₹20L Relief (Tab 5)</strong><p style="margin:0.2rem 0 0;color:var(--muted);">Snapshot uses 31-Mar-2026 holdings at FBIL 30-Mar-2026 rate (₹94.6543 / USD per FAQ Q.55). Enter other foreign movable assets to check the ₹20L cap (note: movable-asset relief never excuses undisclosed income).</p></div></div>
-          <div class="guide-step"><div class="step-num">5</div><div><strong>Finalize &amp; Lock + Export Audit Pack</strong><p style="margin:0.2rem 0 0;color:var(--muted);">Lock prevents accidental edits by colleagues; unlocking requires a logged reason. Download the 9-Tab Excel, A4 Audit Working Paper PDF (honoring Settings branding toggles), and portable <code>.zip</code> archive.</p></div></div>
-          <div class="guide-step"><div class="step-num">6</div><div><strong>Roll Forward Next Year</strong><p style="margin:0.2rem 0 0;color:var(--muted);">Click <strong>Roll Forward &rarr;</strong> to create a fresh AY 2027–28 file carrying ONLY unsold lots and opening cash. Sold units are never duplicated into the next year's Schedule FA.</p></div></div>
+          <div class="guide-step">
+            <div class="step-num">1</div>
+            <div>
+              <strong>Client-Year Dashboard &amp; Upload (+ New Client-Year)</strong>
+              <p>Each client-year lives in its own isolated folder inside <code>ForeignAssetDesk_Data\</code>. Upload a Morgan Stanley at Work / Solium Capital ULC PDF or the downloadable Generic Excel Template (Fidelity, Schwab, E*TRADE, IBKR, RSU, ESPP, Splits), or import a portable <code>.zip</code> bundle.</p>
+              <figure class="guide-figure">
+                <button type="button" class="guide-shot-btn" data-zoom-src="/static/guide/01_dashboard.png" data-zoom-cap="Step 1 — Client-Year Working Files Dashboard (isolated per-client-year folders)">
+                  <img src="/static/guide/01_dashboard.png" alt="ForeignAssetDesk dashboard showing isolated client-year working files" loading="lazy">
+                </button>
+                <figcaption><span>Step 1 — Dashboard with isolated AY 2026–27 &amp; rolled-forward AY 2027–28 files</span><span>Click to enlarge</span></figcaption>
+              </figure>
+            </div>
+          </div>
+
+          <div class="guide-step">
+            <div class="step-num">2</div>
+            <div>
+              <strong>Verify All 5 Hard Reconciliation Gates (Tab 1)</strong>
+              <p>Exports, Winman copy buttons, and <strong>Finalize &amp; Lock</strong> remain strictly blocked until Units (G1), Book Value (G2), Cash Ledger (G3), Dividend/WHT (G4), and Sale Proceeds (G5) all show green <strong>PASS</strong> badges. The Cross-Schedule FX Check automatically explains the statutory difference between Schedule FA and Rule 115 CG.</p>
+              <figure class="guide-figure">
+                <button type="button" class="guide-shot-btn" data-zoom-src="/static/guide/02_recon_gates.png" data-zoom-cap="Step 2 — 5 Hard Reconciliation Gates &amp; Cross-Schedule FX Check">
+                  <img src="/static/guide/02_recon_gates.png" alt="All 5 reconciliation gates passing with KPI cards and cross-schedule FX explanation" loading="lazy">
+                </button>
+                <figcaption><span>Step 2 — 5 Hard Reconciliation Gates, KPI strip &amp; Cross-Schedule FX reconciliation</span><span>Click to enlarge</span></figcaption>
+              </figure>
+            </div>
+          </div>
+
+          <div class="guide-step">
+            <div class="step-num">3</div>
+            <div>
+              <strong>1-Click Copy for Winman — Schedule FA Table A3 (Tab 2)</strong>
+              <p>Switch between <strong>Winman Grouped</strong> (utility entry rows by acquisition date &amp; status) and <strong>Lot-wise Audit</strong>. Click <strong>Copy for Winman (A3 — Data Rows)</strong> and paste straight into the utility grid (works over office LAN HTTP too).</p>
+              <figure class="guide-figure">
+                <button type="button" class="guide-shot-btn" data-zoom-src="/static/guide/03_table_a3.png" data-zoom-cap="Step 3 — Schedule FA Table A3 (46 grouped Winman rows, 116 audit lots)">
+                  <img src="/static/guide/03_table_a3.png" alt="Schedule FA Table A3 grouped view with Copy for Winman button" loading="lazy">
+                </button>
+                <figcaption><span>Step 3 — Table A3 grouped utility view &amp; 1-click Copy for Winman buttons</span><span>Click to enlarge</span></figcaption>
+              </figure>
+            </div>
+          </div>
+
+          <div class="guide-step">
+            <div class="step-num">4</div>
+            <div>
+              <strong>Schedule FA Table A2 — Custodial Account Cash (Tab 3)</strong>
+              <p>Toggle between <strong>Peak Incl. Wire</strong> (same-day sale settlement pass-through) and <strong>Peak Excl. Wire</strong> (operational cash peak), inspect every running balance event, and copy the exact 2-row Winman split (<em>Dividend</em> + <em>Proceeds from sale/redemption</em>).</p>
+              <figure class="guide-figure">
+                <button type="button" class="guide-shot-btn" data-zoom-src="/static/guide/04_table_a2.png" data-zoom-cap="Step 4 — Schedule FA Table A2 custodial cash ledger &amp; 2-row Winman copy">
+                  <img src="/static/guide/04_table_a2.png" alt="Schedule FA Table A2 cash ledger and Peak Incl/Excl wire toggle" loading="lazy">
+                </button>
+                <figcaption><span>Step 4 — Table A2 Opening / Peak / Closing cash ledger &amp; 2-row copy</span><span>Click to enlarge</span></figcaption>
+              </figure>
+            </div>
+          </div>
+
+          <div class="guide-step">
+            <div class="step-num">5</div>
+            <div>
+              <strong>Capital Gains, Schedule OS &amp; Form 67 FTC (Tab 4)</strong>
+              <p>Exact Indian holding-period law highlights boundary lots (729–731 days) so Winman's month-rounding alert never misclassifies STCG as LTCG. Enter the client's <strong>Average Tax Rate %</strong> in the header strip and save for exact Rule 128(5) FTC.</p>
+              <figure class="guide-figure">
+                <button type="button" class="guide-shot-btn" data-zoom-src="/static/guide/05_cg_os_ftc.png" data-zoom-cap="Step 5 — Rule 115 Capital Gains, Schedule OS dividends &amp; Form 67 FTC">
+                  <img src="/static/guide/05_cg_os_ftc.png" alt="Schedule CG LTCG/STCG cards, Winman 729-day alert note, and Form 67 FTC" loading="lazy">
+                </button>
+                <figcaption><span>Step 5 — LTCG / STCG cards, 729-day STCG warning, dividend cross-walk &amp; FTC</span><span>Click to enlarge</span></figcaption>
+              </figure>
+            </div>
+          </div>
+
+          <div class="guide-step">
+            <div class="step-num">6</div>
+            <div>
+              <strong>FAST-DS Scheme 2026 &amp; BMA ₹20L Relief Check (Tab 5)</strong>
+              <p>Computes the 31-Mar-2026 snapshot at the FBIL 30-Mar-2026 rate (₹94.6543 / USD per CBDT Supplementary FAQ Q.55). Enter other foreign movable assets in the header strip to verify the ₹20L cap (note: movable-asset relief never excuses undisclosed income).</p>
+              <figure class="guide-figure">
+                <button type="button" class="guide-shot-btn" data-zoom-src="/static/guide/06_fastds_2026.png" data-zoom-cap="Step 6 — FAST-DS 2026 valuation &amp; BMA ₹20L relief check">
+                  <img src="/static/guide/06_fastds_2026.png" alt="FAST-DS 2026 valuation snapshot and BMA 20L relief badge" loading="lazy">
+                </button>
+                <figcaption><span>Step 6 — FAST-DS 2026 deadline banner, FBIL valuation &amp; BMA ₹20L cap check</span><span>Click to enlarge</span></figcaption>
+              </figure>
+            </div>
+          </div>
+
+          <div class="guide-step">
+            <div class="step-num">7</div>
+            <div>
+              <strong>Optional CA Branding Toggles, Lock &amp; Roll Forward</strong>
+              <p>Use <strong>Settings &amp; Branding</strong> to toggle CA letterhead ON/OFF, choose <strong>Proprietorship</strong> vs. <strong>Firm / LLP</strong>, enable Auto WP Reference IDs, and maintain the office staff list. Click <strong>Finalize &amp; Lock</strong> before downloading the 9-Tab Excel, Audit PDF, and <code>.zip</code> archive — then click <strong>Roll Forward &rarr;</strong> next year (sold lots excluded automatically).</p>
+              <figure class="guide-figure">
+                <button type="button" class="guide-shot-btn" data-zoom-src="/static/guide/07_settings_branding.png" data-zoom-cap="Step 7 — Office Settings &amp; CA Letterhead Toggles">
+                  <img src="/static/guide/07_settings_branding.png" alt="Settings page showing CA branding toggles and firm details" loading="lazy">
+                </button>
+                <figcaption><span>Step 7 — Optional CA Branding toggles (Proprietorship / Firm LLP) &amp; staff list</span><span>Click to enlarge</span></figcaption>
+              </figure>
+            </div>
+          </div>
         </div>
       </section>
     </main>
@@ -355,6 +446,17 @@
         <button type="submit" class="btn btn-primary">Verify &amp; Import</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- MODAL: Lightbox for Visual Guide screenshots -->
+  <dialog id="dlgLightbox" aria-labelledby="lbCaption">
+    <div class="dlg-head">
+      <h1 id="lbCaption">Screenshot</h1>
+      <button type="button" class="btn btn-sm" id="closeLightboxBtn" autofocus>Close</button>
+    </div>
+    <div style="padding:0.5rem; background:#f8fafc;">
+      <img id="lbImg" src="" alt="">
+    </div>
   </dialog>
 
   <div id="toast" role="status" aria-live="polite"></div>
