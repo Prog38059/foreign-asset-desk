@@ -11,8 +11,10 @@ Standalone, on-premise CA office web application for Indian foreign asset and fo
 - **Built-in Visual Guide:** Real anonymized app screenshots embedded inside the **Visual Guide** tab.
 
 ## Quick Start (Windows Office Host PC)
-1. Double-click **`Start_App.bat`** (opens `http://localhost:8050` and prints your office LAN URL `http://<PC-IP>:8050`).
-2. Optional one-time firewall rule for Private office LAN access: see [OFFICE_SETUP.md](OFFICE_SETUP.md).
+1. **Silent Mode (NO CMD window):** Double-click **`Start_App_Silent.vbs`** *(logs to `..\ForeignAssetDesk_Data\logs\server.log`)*. Stop anytime with **`Stop_App.bat`**.
+2. **Auto-start after reboot:** Run `.\Setup_AutoStart_Task.ps1` once (registers a hidden Windows Task Scheduler entry; remove anytime with `-Remove`).
+3. **Troubleshooting Mode (visible CMD):** Double-click **`Start_App.bat`**.
+4. Optional one-time firewall rule for Private office LAN access: see [OFFICE_SETUP.md](OFFICE_SETUP.md).
 
 ## Running Automated Tests (100% Offline, Zero PII)
 ```powershell

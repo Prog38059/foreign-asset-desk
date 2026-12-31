@@ -1,22 +1,32 @@
 # Office LAN Setup, Multi-Staff Usage & Backup Guide
 
 ## 1. Host PC Setup (Your Always-On Windows PC)
-1. Double-click **`Start_App.bat`** inside `D:\Applications_Github\Google_Antigravity\ForeignAssetDesk\`.
-2. A console window opens showing:
-   - **This PC:** `http://localhost:8050`
-   - **Office LAN:** `http://192.168.x.x:8050` *(share this URL with staff PCs)*
-   - **Data Folder:** `D:\Applications_Github\Google_Antigravity\ForeignAssetDesk_Data` *(strictly outside Git)*
-3. If staff PCs on the same office Wi-Fi/Ethernet cannot open the LAN URL, right-click PowerShell → **Run as Administrator** once and execute:
+
+### Recommended — No CMD Window (Option A + B)
+1. **Start silently anytime:** Double-click **`Start_App_Silent.vbs`** — runs completely hidden in the background with **no CMD window**, logs output to `..\ForeignAssetDesk_Data\logs\server.log`, and opens `http://localhost:8050`. *(Double-clicking again safely reuses the running server instead of crashing.)*
+2. **Stop cleanly anytime:** Double-click **`Stop_App.bat`** (needed before pulling code updates or changing ports).
+3. **Auto-start after PC restart (Windows Task Scheduler, built-in):**
    ```powershell
    cd D:\Applications_Github\Google_Antigravity\ForeignAssetDesk
-   .\Setup_Firewall_LAN.ps1
+   .\Setup_AutoStart_Task.ps1             # Auto-starts silently at logon (no Admin needed)
+   # Or, in Admin PowerShell for pre-login startup:
+   .\Setup_AutoStart_Task.ps1 -AtStartup
+   # To uninstall later:
+   .\Setup_AutoStart_Task.ps1 -Remove
    ```
-   This allows inbound TCP port `8050` on the **Private** Windows Firewall profile only (never Public Wi-Fi).
-4. Optional: To change port (if `8050` ever conflicts with another tool), run:
-   ```bat
-   set PORT=8060
-   Start_App.bat
-   ```
+   Logs appear in `D:\Applications_Github\Google_Antigravity\ForeignAssetDesk_Data\logs\server.log`.
+
+### Troubleshooting Mode (Visible CMD Window)
+- Double-click **`Start_App.bat`** to see live console output, your **This PC** (`http://localhost:8050`) and **Office LAN** (`http://192.168.x.x:8050`) URLs, and stop with `Ctrl+C`.
+
+### Firewall Rule (One-Time, If Staff PCs Cannot Connect)
+- If staff PCs on the same office Wi-Fi/Ethernet cannot open `http://<HOST-PC-IP>:8050`, right-click PowerShell → **Run as Administrator** once and execute:
+  ```powershell
+  cd D:\Applications_Github\Google_Antigravity\ForeignAssetDesk
+  .\Setup_Firewall_LAN.ps1
+  ```
+  This allows inbound TCP port `8050` on the **Private** Windows Firewall profile only (never Public Wi-Fi).
+- To use a custom port (e.g. `8060`): run `.\Setup_AutoStart_Task.ps1 -Port 8060` or `wscript Start_App_Silent.vbs /port:8060`.
 
 ## 2. How Multiple Staff PCs Work Simultaneously
 - Each staff member's browser opens its **own independent session** — opening Client A on PC #1 never overwrites Client B on PC #2.
