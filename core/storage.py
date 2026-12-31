@@ -396,16 +396,28 @@ class CaseStore:
         cdir = self.case_dir(client_id, ay)
         if not (cdir / "case.json").exists():
             raise FileNotFoundError(f"Case not found: {client_id} / AY {ay}")
-        out_zip = Path(out_zip)
+        out_zip = Path(out_zip).resolve()
         out_zip.parent.mkdir(parents=True, exist_ok=True)
+        # Write to a temp file outside the archive walk & never include *.zip exports inside a bundle!
+        tmp_zip = out_zip.with_suffix(".zip.tmp")
         manifest: dict[str, str] = {}
-        with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            for fp in sorted(cdir.rglob("*")):
-                if fp.is_file():
+        try:
+            with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                for fp in sorted(cdir.rglob("*")):
+                    if not fp.is_file():
+                        continue
+                    fp_res = fp.resolve()
+                    if fp_res in (out_zip, tmp_zip.resolve()):
+                        continue
+                    if fp_res.suffix.lower() in (".zip", ".tmp"):
+                        continue
                     rel = fp.relative_to(cdir).as_posix()
                     manifest[rel] = sha256_file(fp)
                     zf.write(fp, arcname=rel)
-            zf.writestr("MANIFEST_SHA256.json", json.dumps(manifest, indent=2))
+                zf.writestr("MANIFEST_SHA256.json", json.dumps(manifest, indent=2))
+            os.replace(tmp_zip, out_zip)
+        finally:
+            tmp_zip.unlink(missing_ok=True)
         return out_zip
 
     def import_bundle(self, bundle_zip: Path, overwrite: bool = False) -> CaseFile:

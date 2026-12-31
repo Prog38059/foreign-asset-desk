@@ -123,6 +123,8 @@ def _compute_case_bundle(cf: CaseFile, freeze_rates: bool = False) -> dict[str, 
         "recon": recon,
         "comp": comp,
         "fastds": fastds,
+        "sbi": sbi,
+        "ohlc": ohlc,
         "compute_error": compute_error,
     }
 
@@ -495,7 +497,15 @@ def export_excel(client_id: str, ay: str):
     if not bundle["recon"].all_passed or not bundle["comp"]:
         raise HTTPException(400, "Export blocked: fix failing Reconciliation Gates first.")
     out = store.case_dir(client_id, ay) / "exports" / f"{client_id}_AY{ay}_ForeignAssets.xlsx"
-    export_excel_workbook(cf, bundle["comp"], bundle["recon"], bundle["fastds"], out)
+    export_excel_workbook(
+        cf,
+        bundle["comp"],
+        bundle["recon"],
+        bundle["fastds"],
+        out,
+        sbi_store=bundle["sbi"],
+        ohlc_store=bundle["ohlc"],
+    )
     return FileResponse(
         path=str(out),
         filename=out.name,
@@ -514,7 +524,15 @@ def export_html(client_id: str, ay: str):
         raise HTTPException(400, "Fix failing Reconciliation Gates before generating working paper.")
     branding = store.load_settings()
     return HTMLResponse(
-        render_audit_html(cf, bundle["comp"], bundle["recon"], bundle["fastds"], branding)
+        render_audit_html(
+            cf,
+            bundle["comp"],
+            bundle["recon"],
+            bundle["fastds"],
+            branding,
+            sbi_store=bundle["sbi"],
+            ohlc_store=bundle["ohlc"],
+        )
     )
 
 
@@ -530,7 +548,16 @@ def export_pdf(client_id: str, ay: str):
     branding = store.load_settings()
     out = store.case_dir(client_id, ay) / "exports" / f"{client_id}_AY{ay}_Audit_Working_Paper.pdf"
     try:
-        export_audit_pdf(cf, bundle["comp"], bundle["recon"], bundle["fastds"], branding, out)
+        export_audit_pdf(
+            cf,
+            bundle["comp"],
+            bundle["recon"],
+            bundle["fastds"],
+            branding,
+            out,
+            sbi_store=bundle["sbi"],
+            ohlc_store=bundle["ohlc"],
+        )
     except RuntimeError as exc:
         raise HTTPException(500, str(exc))
     return FileResponse(path=str(out), filename=out.name, media_type="application/pdf")

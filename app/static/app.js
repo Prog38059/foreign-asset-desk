@@ -968,6 +968,7 @@
     document.getElementById("setPracticeType").value = bs.practice_type || "PROPRIETORSHIP";
     document.getElementById("setAutoWp").checked = bs.auto_wp_ref !== false;
     document.getElementById("setShowUdin").checked = bs.show_udin_line !== false;
+    document.getElementById("setIncludeLegalSop").checked = bs.include_legal_sop !== false;
     document.getElementById("setWpPrefix").value = bs.wp_prefix || "FA";
     document.getElementById("setFirmName").value = bs.firm_name || "";
     document.getElementById("setFrn").value = bs.frn || "";
@@ -985,6 +986,7 @@
       practice_type: document.getElementById("setPracticeType").value,
       auto_wp_ref: document.getElementById("setAutoWp").checked,
       show_udin_line: document.getElementById("setShowUdin").checked,
+      include_legal_sop: document.getElementById("setIncludeLegalSop").checked,
       wp_prefix: document.getElementById("setWpPrefix").value.trim() || "FA",
       firm_name: document.getElementById("setFirmName").value.trim(),
       frn: document.getElementById("setFrn").value.trim(),

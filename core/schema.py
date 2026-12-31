@@ -196,3 +196,4 @@ class BrandingSettings(BaseModel):
     address: str = ""
     logo_filename: str = ""
     show_udin_line: bool = True
+    include_legal_sop: bool = True
