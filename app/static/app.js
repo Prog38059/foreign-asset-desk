@@ -881,7 +881,14 @@
       const res = await api(`/api/cases/${encodeURIComponent(cf.client_id)}/${encodeURIComponent(cf.assessment_year)}/sync-rates`, { method: "POST" });
       state.activePayload = res;
       renderCaseWorkspace();
-      toast("Rates synced & recalculated.");
+      const st = res.sync_status || {};
+      const errs = [st.sbi_error, st.ohlc_error].filter(Boolean);
+      if (errs.length) {
+        toast(`Sync partial/failed (kept existing cache): ${errs.join(" | ")}`, true);
+      } else {
+        const oks = [st.sbi, st.ohlc].filter(Boolean).join(" · ");
+        toast(`Fresh rates downloaded (${oks || "done"}).`);
+      }
     } catch (err) {
       toast(err.message, true);
     }

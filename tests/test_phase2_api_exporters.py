@@ -250,3 +250,33 @@ def test_full_api_workflow_branding_lock_rollforward_and_exports(api_env, tmp_pa
     )
     assert r_imp.status_code == 200
     assert r_imp.json()["case"]["client_id"] == "DEMO_API"
+
+
+def test_fx_force_refresh_atomic_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Confirms Sync FX/OHLC overwrites old cache atomically and rejects corrupt HTML."""
+    import io
+    import urllib.request
+    from core.fx_market import SBIRateStore
+
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    csv_path = cache / "SBI_REFERENCE_RATES_USD.csv"
+    old_body = "DATE,TT BUY,TT SELL,PDF FILE\n2025-01-01 00:00:00,85.00,86.00,\n" + (" " * 80)
+    csv_path.write_text(old_body, encoding="utf-8")
+
+    # 1. Corrupt response (e.g. captive portal HTML) MUST keep existing valid cache intact
+    class _BadResp(io.BytesIO):
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: _BadResp(b"<html>login</html>"))
+    store = SBIRateStore(cache)
+    with pytest.raises(ValueError, match="invalid"):
+        store.load_currency("USD", allow_network=True, force_refresh=True)
+    assert "85.00" in csv_path.read_text(encoding="utf-8")
+
+    # 2. Valid fresh response replaces old cache cleanly
+    new_body = b"DATE,TT BUY,TT SELL,PDF FILE\n2026-12-30 00:00:00,90.10,91.10,\n" + (b" " * 80)
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: _BadResp(new_body))
+    store.load_currency("USD", allow_network=True, force_refresh=True)
+    assert "90.10" in csv_path.read_text(encoding="utf-8")

@@ -475,14 +475,14 @@ def sync_rates(client_id: str, ay: str):
     ohlc = MarketOHLCStore(store.shared_cache)
     status = {}
     try:
-        sbi.load_currency(ccy, allow_network=True)
-        status["sbi"] = f"{ccy} synced"
+        sbi.load_currency(ccy, allow_network=True, force_refresh=True)
+        status["sbi"] = f"{ccy} refreshed"
     except Exception as exc:
         status["sbi_error"] = str(exc)
     if ticker:
         try:
-            bars = ohlc.load_ticker(ticker, allow_network=True)
-            status["ohlc"] = f"{ticker}: {len(bars)} bars"
+            bars = ohlc.load_ticker(ticker, allow_network=True, force_refresh=True)
+            status["ohlc"] = f"{ticker}: {len(bars)} bars refreshed"
         except Exception as exc:
             status["ohlc_error"] = str(exc)
     payload = _case_api_payload(cf)

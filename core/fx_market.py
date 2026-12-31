@@ -14,6 +14,7 @@ import csv
 import datetime as dt
 import io
 import json
+import os
 import re
 import urllib.request
 from dataclasses import dataclass
@@ -84,14 +85,22 @@ class SBIRateStore:
     def _csv_path(self, ccy: str) -> Path:
         return self.cache_dir / f"SBI_REFERENCE_RATES_{ccy.upper()}.csv"
 
-    def load_currency(self, ccy: str, allow_network: bool = False) -> None:
+    def load_currency(
+        self, ccy: str, allow_network: bool = False, force_refresh: bool = False
+    ) -> None:
         ccy = ccy.upper()
         p = self._csv_path(ccy)
-        if not p.exists() and allow_network:
+        if (not p.exists() or force_refresh) and allow_network:
             url = SBI_CSV_BASE.format(ccy=ccy)
             req = urllib.request.Request(url, headers={"User-Agent": "ForeignAssetDesk/1.0"})
             with urllib.request.urlopen(req, timeout=25) as resp:
-                p.write_bytes(resp.read())
+                raw_bytes = resp.read()
+            # Guard against captive portals / empty responses overwriting a valid cache
+            if b"TT BUY" not in raw_bytes or len(raw_bytes) < 100:
+                raise ValueError(f"Downloaded SBI CSV for {ccy} looks invalid (kept existing cache).")
+            tmp = p.with_suffix(".csv.tmp")
+            tmp.write_bytes(raw_bytes)
+            os.replace(tmp, p)
         if not p.exists():
             raise FileNotFoundError(
                 f"SBI CSV cache missing for {ccy}: {p}. Sync rates online or load offline file."
@@ -245,10 +254,11 @@ class MarketOHLCStore:
         start_date: Optional[dt.date] = None,
         end_date: Optional[dt.date] = None,
         allow_network: bool = False,
+        force_refresh: bool = False,
     ) -> list[OHLCBar]:
         t = ticker.upper()
         p = self._json_path(t)
-        if not p.exists() and allow_network:
+        if (not p.exists() or force_refresh) and allow_network:
             s = start_date or dt.date(2020, 1, 1)
             e = end_date or (dt.date.today() + dt.timedelta(days=2))
             p1 = int(dt.datetime(s.year, s.month, s.day, tzinfo=dt.timezone.utc).timestamp())
@@ -259,7 +269,13 @@ class MarketOHLCStore:
             )
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
             with urllib.request.urlopen(req, timeout=25) as resp:
-                p.write_bytes(resp.read())
+                raw_bytes = resp.read()
+            parsed = json.loads(raw_bytes.decode("utf-8"))
+            if "chart" not in parsed or not parsed["chart"].get("result"):
+                raise ValueError(f"Downloaded OHLC JSON for {t} looks invalid (kept existing cache).")
+            tmp = p.with_suffix(".json.tmp")
+            tmp.write_bytes(raw_bytes)
+            os.replace(tmp, p)
         if not p.exists():
             raise FileNotFoundError(
                 f"Market OHLC cache missing for {t}: {p}. Sync online or supply JSON."
