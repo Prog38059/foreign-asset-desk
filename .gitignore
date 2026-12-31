@@ -1,0 +1,37 @@
+# Runtime client data — NEVER commit client files or firm settings
+*_Data/
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+settings.json
+*.env
+.env
+
+# Binary client documents & exports
+*.pdf
+*.xlsx
+*.xls
+*.csv
+*.zip
+!tests/fixtures/*.csv
+
+# Logos / uploads
+uploads/
+logos/
+exports/
+frozen_rates/
+
+# Python / IDE / OS
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+*.log
