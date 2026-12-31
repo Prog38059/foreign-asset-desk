@@ -689,6 +689,10 @@
           <tbody>${txRows}</tbody>
         </table>
       </div>
+      <div class="field" style="margin:0.85rem 0 1rem;">
+        <label for="inpReviewerNotes"><strong>Reviewer Notes / Special Observations</strong> (optional — prints in Audit Working Paper PDF Section 6)</label>
+        <textarea id="inpReviewerNotes" rows="3" placeholder="e.g. Form 16 Part B verified for employer match perquisite; NR4 certificate received..." ${locked ? "disabled" : ""}>${esc(cf.reviewer_notes || "")}</textarea>
+      </div>
       <h3 style="margin:0.8rem 0 0.45rem;font-size:14px;color:var(--navy);">Audit Trail (Immutable Log)</h3>
       <div tabindex="0" role="region" aria-label="Audit Log" class="table-wrapper">
         <table>
@@ -782,6 +786,7 @@
           other_foreign_movable_assets_inr: document.getElementById("inpOtherAssets").value.trim() || "0",
           use_exact_peak_floor_sale: document.getElementById("chkPeakFloor").checked,
           use_prev_weekday_for_rule115_if_sat: document.getElementById("chkPrevWd").checked,
+          reviewer_notes: document.getElementById("inpReviewerNotes") ? document.getElementById("inpReviewerNotes").value : (cf.reviewer_notes || ""),
           transactions: cf.data.transactions,
         }),
       });

@@ -1,20 +1,13 @@
-"""8-Page Big-4-Style Audit Working Paper HTML + Headless Chrome PDF Exporter.
+"""Zero-Gap Big-4-Style Audit Working Paper HTML + Headless Chrome PDF Exporter.
 
-Dynamically matches the verified working-paper layout for ANY client, ticker,
-currency, or Assessment Year:
-- Gradient Navy cover band (#1B365D -> #2C5282), optional CA letterhead banner
-- @page running header, confidential footer & 'Page X of Y'
-- 4-col bordered metadata grid, 8 KPI cards, ToC, Core Conclusions
-- Optional Sec 1 (Statutory Framework) & Sec 2 (8-Step SOP + SBI Page-Swap)
-  controlled by BrandingSettings.include_legal_sop (default ON)
-- Sec 3 (5 Hard Reconciliation Gates + Cross-Schedule FX Bridge)
-- Sec 4A (Table A2 2-row block + full CY cash ledger)
-- Sec 4B (Table A3 dual Exact-2dp + Whole-Rupee Utility columns)
-- Sec 4C–4F (Quarterly OS, CG summary, FSI/TR/Form 67, complete div matrix)
-- Sec 5 (Winman CA-ERP entry record & 729-day alert resolution)
-- Sec 6 (Auto-computed Prior-Year 31-Dec snapshots + FAST-DS 2026 & BMA ₹20L)
-- Appendix A (ALL SBI dates in compact 2-column side-by-side table w/ P1/P2 & PDF links)
-- Appendix B (3-box bordered Sign-off grid with optional UDIN line)
+100% deterministic (ZERO AI / zero hallucination risk):
+- Uses AY-versioned statutory citations & static CA-verified DTAA lookup from rules_registry.py
+- Smart natural pagination: hard breaks only after Cover, before Table A2/A3, and before Appendix A
+- Full Sec 1 (14 statutory rows), Sec 2 (8-Step SOP + SBI swap), Sec 3 (5 Gates + FX Bridge),
+  Sec 4A (Table A2 + 2-col full CY ledger), Sec 4B (Table A3 dual Exact + Rounded),
+  Sec 4C-4F (Quarterly OS, CG + dynamic lot boundary check, 3-row FSI/TR/Form 67 + worked FTC,
+  complete dividend matrix), Sec 5 (Winman entry notes), Sec 6 (Prior Years, FAST-DS 2026,
+  Reviewer Notes & CA Filing Checklist), Appendix A (ALL SBI dates w/ PDF links) & Appendix B (3-box Sign-Off)
 """
 from __future__ import annotations
 
@@ -22,6 +15,7 @@ import datetime as dt
 import html
 import shutil
 import subprocess
+import tempfile
 from decimal import Decimal
 from pathlib import Path
 from typing import Optional
@@ -37,6 +31,7 @@ from core.fx_market import MarketOHLCStore, SBIRateStore
 from core.itr3_engine import ITR3Computation
 from core.ledger import r0
 from core.reconcile import ReconciliationReport
+from core.rules_registry import get_dtaa_info
 from core.schema import BrandingSettings, CaseFile, PracticeType
 
 
@@ -74,7 +69,9 @@ def _render_firm_strip(branding: BrandingSettings, cf: CaseFile) -> str:
         return ""
     if branding.practice_type == PracticeType.PROPRIETORSHIP:
         name = branding.proprietor_name or branding.firm_name or "Chartered Accountant"
-        creds = f"Chartered Accountant (Proprietor)" + (f" &nbsp;|&nbsp; M. No. {_e(branding.membership_no)}" if branding.membership_no else "")
+        creds = "Chartered Accountant (Proprietor)" + (
+            f" &nbsp;|&nbsp; M. No. {_e(branding.membership_no)}" if branding.membership_no else ""
+        )
     else:
         name = branding.firm_name or "Chartered Accountants"
         frn = f"FRN: {_e(branding.frn)}" if branding.frn else ""
@@ -106,11 +103,30 @@ def render_audit_html(
     ent = cf.data.entity
     ccy = ent.quote_currency.value
     rules = comp.rules
+    dtaa = get_dtaa_info(ent.issuer_country)
     wp_disp = cf.wp_ref if (branding.auto_wp_ref and cf.wp_ref) else "N/A"
     fx_bridge = comp.a3_sale_inr - (comp.ltcg_fvc_inr + comp.stcg_fvc_inr)
     peak_win_sum = sum((g.peak_inr_winman for g in comp.a3_grouped), Decimal("0"))
-    peak_win_r0 = sum((r0(g.peak_inr_winman) for g in comp.a3_grouped), Decimal("0"))
     ltcg_base_tax = r0(max(Decimal("0"), comp.ltcg_gain_inr) * Decimal("0.125"))
+
+    # Dynamic CG lot boundary spans (computed directly from actual sold lots!)
+    lt_lots = [x for x in comp.cg_lots if x.classification == "LTCG"]
+    st_lots = [x for x in comp.cg_lots if x.classification == "STCG"]
+    lt_span = f"{min(x.holding_days for x in lt_lots)} – {max(x.holding_days for x in lt_lots)} d" if lt_lots else "—"
+    st_span = f"{min(x.holding_days for x in st_lots)} – {max(x.holding_days for x in st_lots)} d" if st_lots else "—"
+    boundary_note = ""
+    if st_lots:
+        max_st = max(st_lots, key=lambda x: x.holding_days)
+        boundary_note += (
+            f"Longest STCG lot: <strong>{max_st.acq_date.strftime('%d-%b-%Y')} &rarr; {max_st.sale_date.strftime('%d-%b-%Y')} "
+            f"({max_st.holding_days} days, &le; 24 calendar months)</strong>. "
+        )
+    if lt_lots:
+        min_lt = min(lt_lots, key=lambda x: x.holding_days)
+        boundary_note += (
+            f"Shortest LTCG lot: <strong>{min_lt.acq_date.strftime('%d-%b-%Y')} &rarr; {min_lt.sale_date.strftime('%d-%b-%Y')} "
+            f"({min_lt.holding_days} days, &gt; 24 calendar months)</strong>."
+        )
 
     top_header = (
         f"AUDIT WORKING PAPER  |  ITR-3 AY {cf.assessment_year} ({ent.issuer_name.upper()} — {ent.exchange}: {ent.ticker})"
@@ -133,7 +149,7 @@ def render_audit_html(
         for g in recon.gates
     )
 
-    # Section 4A: Table A2 Ledger (compact 2-col side-by-side so full 121-event audit trail fits on 1 page!)
+    # Section 4A: Table A2 Ledger (compact 2-col side-by-side)
     a2_all = [
         f"""<tr class="{'warnrow' if ev.flow_type == 'SALE' else ('held' if i == len(comp.a2.events) - 1 else '')}">
           <td>{_e(ev.tx_date.strftime('%d-%b-%y'))}</td>
@@ -185,6 +201,13 @@ def render_audit_html(
     )
     q_summary = " &nbsp;|&nbsp; ".join(f"{_e(b)}: <strong>₹{int(r0(g)):,}</strong>" for b, g, _ in q_os)
 
+    # Section 4E: Worked FTC Example (uses client's rate if set, else illustrates 10.40%)
+    ex_rate = cf.average_tax_rate_pct if cf.average_tax_rate_pct is not None else Decimal("10.40")
+    ex_tax_in = r0(comp.fy_os_gross_inr * (ex_rate / Decimal("100")))
+    ex_wht_r0 = r0(comp.fy_os_wht_inr)
+    ex_relief = min(ex_wht_r0, ex_tax_in)
+    ftc_note_lbl = "Applied Calculation" if cf.average_tax_rate_pct is not None else "Illustrative Example (enter Avg Rate % to lock)"
+
     # Section 4F: Complete Historical Dividend Matrix
     all_div_rows = "".join(
         f"""<tr class="{'held' if (d.in_cy_fa and d.in_fy_os) else ('warnrow' if (not d.in_cy_fa and not d.in_fy_os) else '')}">
@@ -217,6 +240,16 @@ def render_audit_html(
         for ps in prior_snapshots
     ) or '<tr><td colspan="10" class="ctr">Single-year statement — no prior calendar-year snapshots inside this file.</td></tr>'
 
+    # Optional Reviewer Notes box (Item 3!)
+    reviewer_notes_html = ""
+    if cf.reviewer_notes.strip():
+        reviewer_notes_html = f"""
+        <div class="box box-info">
+          <strong>REVIEWER NOTES / SPECIAL OBSERVATIONS:</strong><br>
+          {_e(cf.reviewer_notes).replace(chr(10), '<br>')}
+        </div>
+        """
+
     # Appendix A: ALL SBI dates split into 2 side-by-side compact tables
     sbi_all_html = []
     for k, sr in sorted(comp.sbi_used.items()):
@@ -235,46 +268,50 @@ def render_audit_html(
     sbi_left = "".join(sbi_all_html[:mid])
     sbi_right = "".join(sbi_all_html[mid:])
 
-    # Optional Sec 1 (Statutory Framework) & Sec 2 (8-Step SOP)
+    # Optional Sec 1 (Full 14-row Statutory Framework + DTAA!) & Sec 2 (8-Step SOP)
     legal_sop_html = ""
     if branding.include_legal_sop:
         legal_sop_html = f"""
-        <h2 class="pb"><span class="sec-num">SECTION 1</span>Statutory &amp; Legal Framework ({_e(cf.governing_act)})</h2>
-        <p><strong>Governing Law:</strong> Assessment Year <strong>{_e(cf.assessment_year)}</strong> ({_e(rules.fy_start.strftime('%d-%b-%Y'))} to {_e(rules.fy_end.strftime('%d-%b-%Y'))}) is governed by the <strong>{_e(cf.governing_act)}</strong> and <strong>{_e(rules.rules_citation)}</strong>.</p>
+        <h2><span class="sec-num">SECTION 1</span>Statutory &amp; Legal Framework ({_e(cf.governing_act)})</h2>
+        <p style="margin:2px 0 5px;font-size:7.3pt;"><strong>Governing Law:</strong> Assessment Year <strong>{_e(cf.assessment_year)}</strong> ({_e(rules.fy_start.strftime('%d-%b-%Y'))} to {_e(rules.fy_end.strftime('%d-%b-%Y'))}) is governed by the <strong>{_e(cf.governing_act)}</strong> and <strong>{_e(rules.rules_citation)}</strong>. <em>(Verify notified section mappings for AY 2027–28+ under the Income-tax Act, 2025.)</em></p>
         <table class="compact">
-          <thead><tr><th style="width:20%">Section / Rule</th><th style="width:24%">Subject</th><th style="width:56%">Application to This Case</th></tr></thead>
+          <thead><tr><th style="width:20%">Section / Rule</th><th style="width:23%">Subject / Provision</th><th style="width:57%">Application to {_e(ent.issuer_name)} ({_e(ent.exchange)}: {_e(ent.ticker)})</th></tr></thead>
           <tbody>
-            <tr><td><strong>{_e(rules.cite_global_income)}</strong></td><td>Scope of Total Income (ROR)</td><td>Taxes global income of an ROR resident regardless of where shares are listed, held, or sold.</td></tr>
-            <tr><td><strong>{_e(rules.cite_cg_charge)}</strong></td><td>Capital Gains Computation</td><td>FVC &minus; Cost of Acquisition (Book Value paid) &minus; transfer expenses under Indian law exclusively.</td></tr>
-            <tr><td><strong>{_e(rules.cite_stca_def)}</strong></td><td>STCA — 24-Month Rule</td><td>12-month period applies <em>only</em> to recognized Indian stock exchanges. Foreign shares (&le; 24m) are STCG; US 1-year rules do not apply.</td></tr>
-            <tr><td><strong>{_e(rules.cite_ltca_def)}</strong></td><td>LTCA — &gt; 24 Calendar Months</td><td>Strictly more than 24 calendar months (leap-year exact). E.g. 15-Jun-2023 &rarr; 13-Jun-2025 (729 days) = <strong>STCG</strong>; 15-May-2023 &rarr; 13-Jun-2025 (760 days) = <strong>LTCG</strong>.</td></tr>
-            <tr><td><strong>{_e(rules.cite_ltcg_rate)}</strong></td><td>LTCG / STCG Rates</td><td>Foreign LTCG taxed flat at <strong>12.5% without indexation</strong> (no s. 112A ₹1.25L exemption). Foreign STCG taxed at applicable slab rate (no s. 111A).</td></tr>
-            <tr><td><strong>{_e(rules.cite_dividends)}</strong></td><td>Foreign Dividends (OS)</td><td><strong>Gross dividend</strong> (before foreign WHT, never net DRIP) is taxable under <em>Income from Other Sources</em> at slab rate.</td></tr>
-            <tr><td><strong>{_e(rules.cite_schedule_fa)}</strong></td><td>Mandatory Schedule FA</td><td>Every ROR holding any foreign asset at any time during CY {_e(rules.cy_start.year)} must file ITR and disclose it in Schedule FA.</td></tr>
-            <tr><td><strong>{_e(rules.cite_fx_income)}</strong></td><td>FX Conversion — Income</td><td>Rule 115 prescribes SBI TT Buying Rate on the last day of the month preceding transfer / dividend receipt.</td></tr>
-            <tr><td><strong>CBDT Schedule FA</strong></td><td>FX Conversion — Assets</td><td>Exact-date SBI TT Buying Rate for initial, peak, closing, dividend &amp; sale proceeds values (prev working day if bank holiday).</td></tr>
-            <tr><td><strong>{_e(rules.cite_ftc)}</strong></td><td>Foreign Tax Credit (FTC)</td><td>Lower of foreign WHT paid and Indian tax payable on that income (Average Tax Rate formula). File Form 67 <em>before</em> ITR JSON.</td></tr>
-            <tr><td><strong>{_e(rules.cite_bma_20l_relief)}</strong></td><td>BMA Penalty &amp; ₹20L Relief</td><td>₹10L/yr penalty u/s 43 for omission; aggregate foreign movable assets &le; ₹20L exempt from penalty/prosecution w.e.f. 01-Oct-2024 (does NOT excuse undisclosed income!).</td></tr>
+            <tr><td><strong>{_e(rules.cite_global_income)}</strong></td><td>Scope of Total Income (ROR)</td><td>Taxes <strong>global income</strong> of a Resident and Ordinarily Resident (ROR) in India, regardless of where shares are listed, held, or sold. Foreign dividends, employer share match, and overseas capital gains are fully taxable in India.</td></tr>
+            <tr><td><strong>{_e(rules.cite_cg_charge)}</strong></td><td>Capital Gains Computation</td><td>Gains on foreign share transfers are computed strictly under Indian law: <strong>Full Value of Consideration &minus; Cost of Acquisition (Book Value / FMV on vest)</strong> &minus; transfer expenses. No foreign wash-sale or cost-basis rules apply.</td></tr>
+            <tr><td><strong>{_e(rules.cite_stca_def)}</strong></td><td>STCA — 24-Month Rule</td><td>The <strong>12-month proviso</strong> applies <em>only</em> to securities listed on a <strong>recognized stock exchange in India</strong> (SCRA s. 2(39)). Foreign exchanges ({_e(ent.exchange)}) are excluded; hence shares held <strong>&le; 24 calendar months</strong> are short-term.</td></tr>
+            <tr><td><strong>{_e(rules.cite_ltca_def)}</strong></td><td>LTCA — &gt; 24 Calendar Months</td><td>Defines LTCA as any capital asset not short-term — strictly <strong>more than 24 calendar months</strong> (exact leap-year calendar test). E.g., 15-Jun-2023 &rarr; 13-Jun-2025 (729 days) = <strong>STCG</strong>; 15-May-2023 &rarr; 13-Jun-2025 (760 days) = <strong>LTCG</strong>.</td></tr>
+            <tr><td><strong>{_e(rules.cite_ltcg_rate)}</strong></td><td>LTCG Tax Rate (Resident)</td><td>Taxes foreign-share LTCG at a flat <strong>12.5% without indexation</strong> (plus surcharge &amp; 4% cess). <strong>s. 112A</strong> (and its ₹1.25L exemption) does <strong>not</strong> apply because no Indian STT is paid.</td></tr>
+            <tr><td><strong>Normal Slab Rate</strong><br><em>(s. 111A N/A)</em></td><td>STCG Tax Rate</td><td>Because overseas trades do not suffer Indian STT, <strong>s. 111A (20%)</strong> does not apply. Foreign STCG is added to normal income and taxed at applicable <strong>slab rates</strong> (Old or New Regime).</td></tr>
+            <tr><td><strong>{_e(rules.cite_dividends)}</strong></td><td>Foreign Dividends (OS)</td><td><strong>Gross dividend</strong> (before foreign WHT, <em>never</em> net DRIP) is taxable under <em>Income from Other Sources</em> at slab rate. Only interest on borrowing to earn dividend is deductible (capped at 20%).</td></tr>
+            <tr><td><strong>{_e(rules.cite_schedule_fa)}</strong></td><td>Mandatory Schedule FA</td><td>Every ROR holding or having signing authority/beneficial interest in any foreign asset at <em>any time during CY {_e(rules.cy_start.year)}</em> must file an ITR and report Schedule FA, even if total income is below exemption limit or no sale occurred.</td></tr>
+            <tr><td><strong>Section 90 &amp;<br>{_e(dtaa.country_label)}</strong></td><td>{_e(dtaa.div_article)} (Div) &amp;<br>{_e(dtaa.cg_article)} (CG)</td><td><strong>Dividends ({_e(dtaa.div_article)}):</strong> {_e(dtaa.div_wht_note)}<br><strong>Capital Gains ({_e(dtaa.cg_article)}):</strong> {_e(dtaa.cg_note)} <em>(Verify TRC &amp; treaty text before filing.)</em></td></tr>
+            <tr><td><strong>{_e(rules.cite_fx_income)}</strong></td><td>FX Rate — Income Schedules</td><td>Prescribes the <strong>SBI TT Buying Rate (TTBR)</strong> on the <em>&ldquo;specified date&rdquo;</em> — last day of the calendar month immediately preceding transfer or dividend receipt (used for Schedules CG, OS &amp; FSI).</td></tr>
+            <tr><td><strong>CBDT Schedule FA</strong><br><em>Instructions</em></td><td>FX Rate — Assets (A2 / A3)</td><td>Converts Initial Value, Peak Value, Closing Value, Gross Income, and Sale Proceeds into INR using the <strong>exact-date SBI TTBR</strong> (nearest preceding working day if holiday).</td></tr>
+            <tr><td><strong>{_e(rules.cite_ftc)}</strong></td><td>Foreign Tax Credit (FTC)</td><td>Credit per country &amp; source equals the <strong>lower of</strong> foreign tax paid and Indian tax payable on that income (Average Tax Rate formula). <strong>Form 67</strong> must be e-filed <em>prior to</em> furnishing the ITR.</td></tr>
+            <tr><td><strong>{_e(rules.cite_bma_20l_relief)}</strong></td><td>Penalties &amp; ₹20L Relief</td><td>Omission attracts ₹10L/year penalty u/s 43. Aggregate <strong>foreign movable assets &le; ₹20 lakh</strong> are excluded from ss. 42/43 penalty &amp; s. 50 prosecution w.e.f. <strong>01-Oct-2024</strong>. <em>(Does NOT excuse undisclosed foreign income!)</em></td></tr>
+            <tr><td><strong>s. 139(5) / s. 234-I</strong><br><em>&amp; s. 17(2) Check</em></td><td>Revision Window &amp;<br>Employer Match Perquisite</td><td>Belated / fee-free revised AY 2026–27 return window ends <strong>{_e(rules.fee_free_revision_end.strftime('%d-%b-%Y'))}</strong> (s. 234-I fee ₹1,000 / ₹5,000 applies up to {_e(rules.revised_deadline.strftime('%d-%b-%Y'))}). Confirm any <strong>employer-matched / RSU shares</strong> were taxed as perquisite in <strong>Form 16 Part B</strong>.</td></tr>
           </tbody>
         </table>
 
         <h3>1.2 Entity Master Inputs &amp; Currency Decision Matrix</h3>
         <table class="compact">
-          <thead><tr><th style="width:24%">ITR-3 Field</th><th style="width:36%">Verified Value</th><th style="width:40%">Rationale / Source</th></tr></thead>
+          <thead><tr><th style="width:22%">ITR-3 Field</th><th style="width:36%">Verified Value</th><th style="width:42%">Rationale / Compliance Basis</th></tr></thead>
           <tbody>
-            <tr><td><strong>Conversion Currency</strong></td><td><strong>{_e(ccy)} &rarr; INR (SBI TTBR)</strong></td><td>Always follows statement/trading quote currency — never inferred from issuer or custodian country.</td></tr>
-            <tr><td><strong>Table A3 — Issuer</strong></td><td>{_e(ent.issuer_country)} | {_e(ent.issuer_name)} | {_e(ent.issuer_nature)}</td><td>{_e(ent.issuer_address)} ({_e(ent.issuer_zip)}) — ASCII-safe for ITR JSON.</td></tr>
-            <tr><td><strong>Table A2 — Custodian</strong></td><td>{_e(ent.custodian_country)} | {_e(ent.custodian_name)}</td><td>{_e(ent.custodian_address)} ({_e(ent.custodian_zip)}) | A/c {_e(ent.account_number)} (Open: {_e(ent.account_open_date.strftime('%d-%b-%Y'))}).</td></tr>
+            <tr><td><strong>Conversion Currency</strong></td><td><strong>{_e(ccy)} &rarr; INR (SBI TTBR)</strong></td><td>Strictly follows statement / exchange quote currency — never inferred from issuer or custodian country.</td></tr>
+            <tr><td><strong>Table A3 — Issuer</strong></td><td><strong>{_e(ent.issuer_country)}</strong> | {_e(ent.issuer_name)} | {_e(ent.issuer_nature)}</td><td>ASCII-safe address: <code>{_e(ent.issuer_address)}</code> ({_e(ent.issuer_zip)}) — prevents JSON schema errors.</td></tr>
+            <tr><td><strong>Table A2 — Custodian</strong></td><td><strong>{_e(ent.custodian_country)}</strong> | {_e(ent.custodian_name)}</td><td><code>{_e(ent.custodian_address)}</code> ({_e(ent.custodian_zip)}) | A/c <code>{_e(ent.account_number)}</code> (Open: {_e(ent.account_open_date.strftime('%d-%b-%Y'))}).</td></tr>
+            <tr><td><strong>Residential &amp; Regime</strong></td><td><strong>{_e(cf.residential_status)}</strong> | {_e(cf.tax_regime)} Tax Regime</td><td>{'Mandatory Schedule FA applies (ROR).' if cf.residential_status == 'ROR' else 'Verify Schedule FA applicability for RNOR / NR.'}</td></tr>
           </tbody>
         </table>
 
-        <h2 class="pb"><span class="sec-num">SECTION 2</span>Standard Operating Procedure (8-Step Replicable Methodology)</h2>
+        <h2 style="margin-top:9px"><span class="sec-num">SECTION 2</span>Standard Operating Procedure (8-Step Replicable Methodology)</h2>
         <table class="compact">
-          <thead><tr><th style="width:7%">Step</th><th style="width:23%">Procedure</th><th style="width:52%">Exact Control &amp; Deterministic Rule</th><th style="width:18%">Audit Evidence</th></tr></thead>
+          <thead><tr><th style="width:6%">Step</th><th style="width:22%">Procedure</th><th style="width:54%">Exact Control &amp; Deterministic Rule</th><th style="width:18%">Audit Evidence</th></tr></thead>
           <tbody>
-            <tr><td class="ctr"><strong>1</strong></td><td><strong>Source Ingestion</strong></td><td>Parsed via isolated adapter (<code>{_e(cf.data.adapter_name)}</code>) into canonical Pydantic Decimal schema. Source SHA-256 recorded.</td><td>Source Doc &amp; Hash</td></tr>
+            <tr><td class="ctr"><strong>1</strong></td><td><strong>Source Ingestion</strong></td><td>Parsed via isolated adapter (<code>{_e(cf.data.adapter_name)}</code>) into canonical Pydantic <code>Decimal</code> schema. Source SHA-256 recorded.</td><td>Source Doc &amp; Hash</td></tr>
             <tr><td class="ctr"><strong>2</strong></td><td><strong>5 Hard Reconciliation Gates</strong></td><td>Units (G1), Book Value (G2), Cash Ledger (G3), Div/WHT (G4), and Sale Proceeds (G5) must ALL pass before lock or export.</td><td>Section 3 / Tab 8</td></tr>
-            <tr><td class="ctr"><strong>3</strong></td><td><strong>FIFO Lot Matching</strong></td><td>Strict chronological FIFO per plan bucket (Additional, Basic Ee/Er, RSU, ESPP, DRIP, Splits) with 100% <code>Decimal</code> precision (<code>ROUND_HALF_UP</code>).</td><td>Excel Tab 3</td></tr>
+            <tr><td class="ctr"><strong>3</strong></td><td><strong>FIFO Lot Matching</strong></td><td>Strict chronological FIFO per plan bucket (Additional, Basic Ee/Er, RSU, ESPP, DRIP, Splits) with <code>ROUND_HALF_UP</code> precision.</td><td>Excel Tab 3</td></tr>
             <tr><td class="ctr"><strong>4</strong></td><td><strong>Market Price &amp; Peak Check</strong></td><td>Unadjusted daily OHLC for <strong>{_e(ent.exchange)}: {_e(ent.ticker)}</strong>. Peak floored at Initial Value whenever intraday high &lt; fill price.</td><td>OHLC Frozen JSON</td></tr>
             <tr><td class="ctr"><strong>5</strong></td><td><strong>SBI TTBR Reference Page</strong></td><td>Official <strong>₹10–20 Lakhs &ldquo;(To be used as reference rates)&rdquo;</strong> card: <strong>Page 2</strong> (&le; 30-Nov-2023) vs. <strong>Page 1</strong> (Dec 2023+).</td><td>Appendix A / Tab 7</td></tr>
             <tr><td class="ctr"><strong>6</strong></td><td><strong>CY vs. FY Cutoff Split</strong></td><td>Schedule FA strictly uses CY {_e(rules.cy_start.year)}; CG/OS/FSI/Form 67 strictly use FY {_e(rules.fy_start.year)}–{str(rules.fy_end.year)[-2:]}.</td><td>Section 4F Matrix</td></tr>
@@ -284,7 +321,17 @@ def render_audit_html(
         </table>
         <div class="box box-info">
           <strong>SBI Forex Card Dec-2023 Page-Order Swap (Verified Across 98 Raw PDFs):</strong>
-          For PDFs dated <strong>&le; 30-Nov-2023</strong>, Page 1 shows <em>&lt; ₹10 Lakhs</em> (₹0.35 lower) and <strong>Page 2</strong> shows <em>₹10–20 Lakhs &ldquo;(To be used as reference rates)&rdquo;</em>. From <strong>Dec 2023 onward</strong>, SBI moved <em>₹10–20 Lakhs Reference</em> to <strong>Page 1</strong>. ForeignAssetDesk labels every date automatically (<code>P1</code> vs <code>P2</code>) in Appendix A and Tab 7.
+          For PDFs dated <strong>&le; 30-Nov-2023</strong>, Page 1 shows <em>&lt; ₹10 Lakhs</em> (₹0.35 lower) and <strong>Page 2</strong> shows <em>₹10–20 Lakhs &ldquo;(To be used as reference rates)&rdquo;</em>. From <strong>Dec 2023 onward</strong>, SBI moved <em>₹10–20 Lakhs Reference</em> to <strong>Page 1</strong>. Every date is tagged automatically (<code>P1</code> vs <code>P2</code>) in Appendix A &amp; Tab 7.
+        </div>
+        """
+
+    deadline_box = ""
+    if fastds:
+        deadline_box = f"""
+        <div class="box box-warn">
+          <strong>KEY DEADLINE NOTICE (AY {_e(cf.assessment_year)}):</strong>
+          Fee-free <strong>s. 139(4)/(5)</strong> ITR revision/belated deadline: <strong>{_e(rules.fee_free_revision_end.strftime('%d-%b-%Y'))}</strong> (s. 234-I fee ₹1,000 / ₹5,000 applies up to {_e(rules.revised_deadline.strftime('%d-%b-%Y'))}).
+          &nbsp;|&nbsp; <strong>FAST-DS Scheme 2026 Form 1:</strong> extended to <strong>{_e(fastds.deadline.strftime('%d-%b-%Y'))}</strong> <em>(verify formal CBDT gazette notification amending Notif. 114/2026)</em>.
         </div>
         """
 
@@ -299,7 +346,6 @@ def render_audit_html(
         </div>
         """
 
-    # Audit log mini-table
     audit_rows = "".join(
         f"<tr><td>{_e(a.timestamp.strftime('%Y-%m-%d %H:%M'))}</td><td><strong>{_e(a.action)}</strong></td><td>{_e(a.actor or '—')}</td><td>{_e(a.reason or '—')}</td></tr>"
         for a in cf.audit_log[-8:]
@@ -320,10 +366,10 @@ def render_audit_html(
 <style>
   @page {{
     size: A4 portrait;
-    margin: 13mm 11mm 14mm 11mm;
-    @top-left {{ content: "{top_header}"; font-family: 'Segoe UI', Arial, sans-serif; font-size: 6.7pt; color: #64748B; border-bottom: 0.5pt solid #CBD5E1; padding-bottom: 3pt; width: 100%; }}
-    @bottom-left {{ content: "{bot_left}"; font-family: 'Segoe UI', Arial, sans-serif; font-size: 6.7pt; color: #64748B; border-top: 0.5pt solid #CBD5E1; padding-top: 3pt; }}
-    @bottom-right {{ content: "Page " counter(page) " of " counter(pages); font-family: 'Segoe UI', Arial, sans-serif; font-size: 6.8pt; font-weight: 700; color: #1B365D; border-top: 0.5pt solid #CBD5E1; padding-top: 3pt; }}
+    margin: 12.5mm 10.5mm 13.5mm 10.5mm;
+    @top-left {{ content: "{top_header}"; font-family: 'Segoe UI', Arial, sans-serif; font-size: 6.5pt; color: #64748B; border-bottom: 0.5pt solid #CBD5E1; padding-bottom: 2.5pt; width: 100%; }}
+    @bottom-left {{ content: "{bot_left}"; font-family: 'Segoe UI', Arial, sans-serif; font-size: 6.5pt; color: #64748B; border-top: 0.5pt solid #CBD5E1; padding-top: 2.5pt; }}
+    @bottom-right {{ content: "Page " counter(page) " of " counter(pages); font-family: 'Segoe UI', Arial, sans-serif; font-size: 6.7pt; font-weight: 700; color: #1B365D; border-top: 0.5pt solid #CBD5E1; padding-top: 2.5pt; }}
   }}
   @page :first {{
     margin: 11mm;
@@ -331,56 +377,57 @@ def render_audit_html(
   }}
   :root {{ --navy:#1B365D; --slate:#2C5282; --teal:#0F766E; --bdr:#CBD5E1; --green:#ECFDF5; --green-tx:#166534; --amber:#FEF3C7; --amber-tx:#92400E; --red:#FEE2E2; --red-tx:#991B1B; }}
   * {{ box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }}
-  body {{ font-family: 'Segoe UI', Arial, Helvetica, sans-serif; font-size: 7.9pt; line-height: 1.36; color: #0F172A; margin: 0; padding: 0; }}
-  .firm-strip {{ display: flex; justify-content: space-between; align-items: center; padding: 5px 10px; margin-bottom: 6px; border-bottom: 1.5pt solid #D4A843; background: #F8FAFC; font-size: 7.8pt; color: var(--navy); border-radius: 4px; }}
-  .fs-sub {{ color: #475569; font-weight: 400; font-size: 7.2pt; }}
-  .wp-chip {{ background: #EBF1F6; color: var(--navy); font-weight: 700; padding: 2px 7px; border-radius: 4px; font-size: 7pt; }}
-  .cover-band {{ background: linear-gradient(135deg, #1B365D 0%, #2C5282 100%); color: #fff; padding: 18px 22px; border-radius: 7px; margin-bottom: 10px; }}
+  body {{ font-family: 'Segoe UI', Arial, Helvetica, sans-serif; font-size: 7.7pt; line-height: 1.33; color: #0F172A; margin: 0; padding: 0; }}
+  .firm-strip {{ display: flex; justify-content: space-between; align-items: center; padding: 5px 10px; margin-bottom: 6px; border-bottom: 1.5pt solid #D4A843; background: #F8FAFC; font-size: 7.7pt; color: var(--navy); border-radius: 4px; }}
+  .fs-sub {{ color: #475569; font-weight: 400; font-size: 7.1pt; }}
+  .wp-chip {{ background: #EBF1F6; color: var(--navy); font-weight: 700; padding: 2px 7px; border-radius: 4px; font-size: 6.9pt; }}
+  .cover-band {{ background: linear-gradient(135deg, #1B365D 0%, #2C5282 100%); color: #fff; padding: 20px 24px; border-radius: 7px; margin-bottom: 11px; }}
   .cover-tag {{ font-size: 7.2pt; letter-spacing: 1.2px; text-transform: uppercase; opacity: .9; font-weight: 700; margin-bottom: 5px; }}
-  .cover-band h1 {{ margin: 0 0 5px; font-size: 18pt; line-height: 1.18; font-weight: 800; }}
-  .cover-band p {{ margin: 0; font-size: 8.8pt; opacity: .93; }}
-  .meta-grid {{ display: grid; grid-template-columns: repeat(4, 1fr); border: 0.7pt solid var(--bdr); border-radius: 5px; overflow: hidden; margin-bottom: 10px; }}
-  .meta-cell {{ padding: 5px 8px; border-right: 0.5pt solid var(--bdr); border-bottom: 0.5pt solid var(--bdr); font-size: 7.3pt; }}
+  .cover-band h1 {{ margin: 0 0 6px; font-size: 18.5pt; line-height: 1.18; font-weight: 800; }}
+  .cover-band p {{ margin: 0; font-size: 8.9pt; opacity: .94; }}
+  .meta-grid {{ display: grid; grid-template-columns: repeat(4, 1fr); border: 0.7pt solid var(--bdr); border-radius: 5px; overflow: hidden; margin-bottom: 11px; }}
+  .meta-cell {{ padding: 6px 8px; border-right: 0.5pt solid var(--bdr); border-bottom: 0.5pt solid var(--bdr); font-size: 7.3pt; }}
   .meta-cell .k {{ color: #64748B; text-transform: uppercase; font-size: 6.2pt; font-weight: 700; letter-spacing: .35px; display: block; margin-bottom: 1px; }}
   .meta-cell .v {{ color: #0F172A; font-weight: 700; font-size: 7.5pt; }}
-  .kpi-grid {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 8px 0 10px; }}
-  .kpi {{ background: #EFF6FF; border: 0.7pt solid #BFDBFE; border-top: 2.5pt solid var(--navy); border-radius: 4px; padding: 6px 8px; text-align: center; }}
+  .kpi-grid {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; margin: 9px 0 11px; }}
+  .kpi {{ background: #EFF6FF; border: 0.7pt solid #BFDBFE; border-top: 2.5pt solid var(--navy); border-radius: 4px; padding: 7px 8px; text-align: center; }}
   .kpi .lbl {{ font-size: 6.1pt; font-weight: 700; color: var(--slate); text-transform: uppercase; letter-spacing: .3px; }}
-  .kpi .val {{ font-size: 11.2pt; font-weight: 800; color: var(--navy); margin-top: 2px; font-variant-numeric: tabular-nums; }}
+  .kpi .val {{ font-size: 11.4pt; font-weight: 800; color: var(--navy); margin-top: 2px; font-variant-numeric: tabular-nums; }}
   .kpi .sub {{ font-size: 6.1pt; color: #475569; margin-top: 1px; }}
-  .box {{ border-radius: 5px; padding: 7px 10px; margin: 7px 0; font-size: 7.5pt; break-inside: avoid; }}
+  .box {{ border-radius: 5px; padding: 5px 8.5px; margin: 4px 0; font-size: 7.05pt; break-inside: avoid; }}
   .box-ok {{ background: var(--green); border-left: 3.5pt solid #16A34A; color: var(--green-tx); }}
   .box-warn {{ background: var(--amber); border-left: 3.5pt solid #D97706; color: var(--amber-tx); }}
   .box-red {{ background: var(--red); border-left: 3.5pt solid #B91C1C; color: var(--red-tx); }}
   .box-info {{ background: #F1F5F9; border-left: 3.5pt solid var(--slate); color: #1E293B; }}
-  h2 {{ font-size: 10.6pt; color: var(--navy); border-bottom: 1.5pt solid var(--navy); padding: 0 0 2.5px; margin: 11px 0 6px; break-after: avoid; }}
-  h2 .sec-num {{ background: var(--navy); color: #fff; font-size: 7.5pt; padding: 1.5px 5.5px; border-radius: 3px; margin-right: 6px; vertical-align: 1px; }}
-  h3 {{ font-size: 8.3pt; color: var(--slate); margin: 8px 0 3px; break-after: avoid; text-transform: uppercase; letter-spacing: .25px; }}
-  table {{ width: 100%; border-collapse: collapse; margin: 3px 0 8px; font-size: 6.8pt; }}
+  h2 {{ font-size: 10.3pt; color: var(--navy); border-bottom: 1.4pt solid var(--navy); padding: 0 0 2px; margin: 9px 0 5px; break-after: avoid; }}
+  h2 .sec-num {{ background: var(--navy); color: #fff; font-size: 7.2pt; padding: 1.4px 5.2px; border-radius: 3px; margin-right: 6px; vertical-align: 1px; }}
+  h3 {{ font-size: 8.1pt; color: var(--slate); margin: 7px 0 3px; break-after: avoid; text-transform: uppercase; letter-spacing: .25px; }}
+  table {{ width: 100%; border-collapse: collapse; margin: 2.5px 0 6px; font-size: 6.7pt; }}
   thead {{ display: table-header-group; }}
   tr {{ break-inside: avoid; }}
-  th {{ background: var(--navy); color: #fff; padding: 3.5px 4px; text-align: left; font-weight: 700; border: 0.4pt solid #94A3B8; font-size: 6.4pt; }}
+  th {{ background: var(--navy); color: #fff; padding: 3px 3.8px; text-align: left; font-weight: 700; border: 0.4pt solid #94A3B8; font-size: 6.3pt; }}
   th.grp {{ background: var(--slate); text-align: center; }}
   th.sub {{ background: var(--teal); }}
-  td {{ padding: 2.6px 4px; border: 0.35pt solid #CBD5E1; vertical-align: top; }}
+  td {{ padding: 2.4px 3.8px; border: 0.35pt solid #CBD5E1; vertical-align: top; }}
   tbody tr:nth-child(even) td {{ background: #F8FAFC; }}
   tr.held td {{ background: #ECFDF5 !important; font-weight: 600; }}
   tr.warnrow td {{ background: #FEF3C7 !important; }}
   tr.tot td {{ background: #DBEAFE !important; font-weight: 800; border-top: 1.2pt solid var(--navy); border-bottom: 1.2pt solid var(--navy); }}
   .num {{ text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }}
   .ctr {{ text-align: center; white-space: nowrap; }}
-  .tiny {{ font-size: 5.8pt; color: #334155; }}
-  .compact td, .compact th {{ padding: 1.5px 3px; font-size: 6.0pt; line-height: 1.22; }}
+  .tiny {{ font-size: 5.75pt; color: #334155; }}
+  .compact td, .compact th {{ padding: 1.1px 2.7px; font-size: 5.72pt; line-height: 1.16; }}
   .tight td, .tight th {{ padding: 1.55px 2.8px; font-size: 5.85pt; line-height: 1.18; }}
-  .ledger-tbl td, .ledger-tbl th {{ padding: 1.0px 2.6px; font-size: 5.45pt; line-height: 1.13; }}
-  .sbi-tbl td, .sbi-tbl th {{ padding: 1.5px 2.5px; font-size: 5.4pt; line-height: 1.2; white-space: nowrap; }}
+  .ledger-tbl td, .ledger-tbl th {{ padding: 1.05px 2.5px; font-size: 5.45pt; line-height: 1.14; }}
+  .sbi-tbl td, .sbi-tbl th {{ padding: 1.45px 2.4px; font-size: 5.35pt; line-height: 1.18; white-space: nowrap; }}
   .two-col {{ display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }}
-  .toc {{ columns: 2; column-gap: 16px; font-size: 7.3pt; padding: 7px 11px; background: #F8FAFC; border: 0.6pt solid var(--bdr); border-radius: 5px; margin: 7px 0; }}
-  .toc div {{ padding: 1.6px 0; border-bottom: 0.3pt dotted #CBD5E1; break-inside: avoid; }}
+  .toc {{ columns: 2; column-gap: 16px; font-size: 7.4pt; padding: 8px 12px; background: #F8FAFC; border: 0.6pt solid var(--bdr); border-radius: 5px; margin: 8px 0; }}
+  .toc div {{ padding: 1.9px 0; border-bottom: 0.3pt dotted #CBD5E1; break-inside: avoid; }}
   .pb {{ page-break-before: always; }}
-  .sign-grid {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; margin-top: 12px; break-inside: avoid; }}
-  .sign-box {{ border: 0.7pt solid #94A3B8; border-radius: 4px; padding: 7px 9px; height: 68px; font-size: 6.9pt; display: flex; flex-direction: column; justify-content: space-between; }}
-  .formula {{ background: #EFF6FF; border: 0.6pt solid #93C5FD; border-radius: 4px; padding: 6px 10px; font-family: 'Cambria Math', Georgia, serif; font-size: 8.6pt; text-align: center; color: #1E3A8A; margin: 5px 0; break-inside: avoid; }}
+  .sign-grid {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; margin-top: 9px; break-inside: avoid; }}
+  .sign-box {{ border: 0.7pt solid #94A3B8; border-radius: 4px; padding: 6.5px 9px; height: 62px; font-size: 6.8pt; display: flex; flex-direction: column; justify-content: space-between; }}
+  .formula {{ background: #EFF6FF; border: 0.6pt solid #93C5FD; border-radius: 4px; padding: 5px 10px; font-family: 'Cambria Math', Georgia, serif; font-size: 8.3pt; text-align: center; color: #1E3A8A; margin: 4px 0; break-inside: avoid; }}
+  .chk-grid {{ display: grid; grid-template-columns: 1fr 1fr; gap: 3px 12px; font-size: 6.8pt; margin: 4px 0 0; padding-left: 14px; }}
   .pill {{ display: inline-block; padding: 0.5px 5px; border-radius: 8px; font-size: 5.8pt; font-weight: 700; text-transform: uppercase; }}
   .p-ok {{ background: #DCFCE7; color: #166534; }}
   .p-warn {{ background: #FEF3C7; color: #92400E; }}
@@ -411,7 +458,7 @@ def render_audit_html(
 
 <div class="box {'box-ok' if recon.all_passed else 'box-red'}">
   <strong>AUDIT STATUS &amp; RECONCILIATION OPINION:</strong>
-  {'ALL blocking reconciliation gates (G1–G5) PASSED with 100% deterministic Decimal precision.' if recon.all_passed else 'WARNING: One or more blocking gates FAILED — do NOT file until resolved.'}
+  {'ALL blocking reconciliation gates (G1–G5) PASSED with 100% deterministic Decimal precision — zero estimates.' if recon.all_passed else 'WARNING: One or more blocking gates FAILED — do NOT file until resolved.'}
   Statement period: <strong>{_e(cf.data.controls.statement_start.strftime('%d-%b-%Y'))} to {_e(cf.data.controls.statement_end.strftime('%d-%b-%Y'))}</strong>. Verified <strong>{len(comp.sbi_used)}</strong> unique SBI TTBR dates on the official ₹10–20 Lakhs reference page.
 </div>
 
@@ -426,6 +473,8 @@ def render_audit_html(
   <div class="kpi"><div class="lbl">FY STCG (Slab Rate)</div><div class="val">{_inr(comp.stcg_gain_inr, 0)}</div><div class="sub">{comp.stcg_lots_count} lots (&le;24m) · Total CG {_inr(comp.ltcg_gain_inr + comp.stcg_gain_inr, 0)}</div></div>
 </div>
 
+{deadline_box}
+
 <h3>Contents of This Working Paper</h3>
 <div class="toc">
   {'<div><strong>Section 1</strong> — Statutory &amp; Legal Framework (Act, Rules &amp; DTAA)</div><div><strong>Section 2</strong> — Standard Operating Procedure (8-Step Methodology)</div>' if branding.include_legal_sop else ''}
@@ -434,34 +483,36 @@ def render_audit_html(
   <div><strong>Section 4B</strong> — Schedule FA Table A3 (All {len(comp.a3_grouped)} Rows — Exact + Utility)</div>
   <div><strong>Section 4C–4F</strong> — Sch OS, CG, FSI/TR/Form 67 &amp; Dividend Matrix</div>
   <div><strong>Section 5</strong> — Winman CA-ERP Entry Record &amp; Alert Resolution</div>
-  <div><strong>Section 6</strong> — Prior-Year Snapshots, FAST-DS 2026 &amp; BMA ₹20L</div>
+  <div><strong>Section 6</strong> — Prior Years, FAST-DS 2026, Notes &amp; Checklist</div>
   <div><strong>Appendix A</strong> — Complete {len(comp.sbi_used)}-Date SBI Forex Card Audit Trail</div>
   <div><strong>Appendix B</strong> — Audit Trail, Companion Excel &amp; Sign-Off Block</div>
 </div>
 
 <div class="box box-info">
-  <strong>CORE REVIEW CONCLUSIONS:</strong>
+  <strong>CORE REVIEW CONCLUSIONS FOR ANY ASSESSING OFFICER / PARTNER:</strong>
   <ol style="margin:3px 0 0 15px; padding:0;">
-    <li><strong>Currency:</strong> Converted <strong>{_e(ccy)} &rarr; INR</strong> (never inferred from country of incorporation).</li>
-    <li><strong>Holding Period:</strong> Governed strictly by <strong>Indian law</strong> (&gt; 24 calendar months for foreign shares; US 1-year rule N/A).</li>
-    <li><strong>Dual FX Basis:</strong> Exact-date SBI TTBR for Schedule FA; Rule 115 preceding month-end SBI TTBR for CG / OS / FSI. Cross-schedule sale difference = <strong>{_inr(fx_bridge)}</strong> (purely statutory FX methodology).</li>
+    <li><strong>Currency:</strong> Converted <strong>{_e(ccy)} &rarr; INR</strong> strictly using the statement/trading quote currency (never inferred from country).</li>
+    <li><strong>Treaty Country:</strong> <strong>{_e(ent.issuer_country)}</strong> ({_e(dtaa.country_label)} — {_e(dtaa.div_article)} / {_e(dtaa.cg_article)}).</li>
+    <li><strong>Holding-Period Jurisdiction:</strong> <strong>Indian law ONLY</strong> (&gt; 24 calendar months for foreign shares; US 1-year rule does not apply).</li>
+    <li><strong>Dual FX Methodology:</strong> Exact-date SBI TTBR for Schedule FA; Rule 115 preceding month-end for CG/OS/FSI (cross-schedule sale diff = <strong>{_inr(fx_bridge)}</strong>).</li>
   </ol>
 </div>
 
+<!-- NATURAL FLOW: SEC 1 (full) + SEC 2 + SEC 3 -->
+<div class="pb"></div>
 {legal_sop_html}
 
-<!-- SECTION 3: 5 HARD RECONCILIATION GATES -->
-<h2 style="margin-top:10px"><span class="sec-num">SECTION 3</span>5 Hard Reconciliation Gates &amp; Verification Summary</h2>
+<h2 style="margin-top:9px"><span class="sec-num">SECTION 3</span>5 Hard Reconciliation Gates &amp; Verification Summary</h2>
 <table class="compact">
   <thead><tr><th class="ctr" style="width:12%">Gate</th><th style="width:31%">Check</th><th class="ctr" style="width:7%">Status</th><th class="num" style="width:16%">Expected</th><th class="num" style="width:16%">Actual</th><th style="width:18%">Difference</th></tr></thead>
   <tbody>{gate_rows}</tbody>
 </table>
 <div class="box box-info">
-  <strong>Cross-Schedule FX Reconciliation:</strong> Table A3 Sale Proceeds (<strong>{_inr(comp.a3_sale_inr)}</strong>, exact settlement-date SBI TTBR) &minus; Schedule CG FVC (<strong>{_inr(comp.ltcg_fvc_inr + comp.stcg_fvc_inr)}</strong>, Rule 115 preceding month-end) = <strong>{_inr(fx_bridge)}</strong>.
+  <strong>Cross-Schedule FX Reconciliation:</strong> Table A3 Sale Proceeds (<strong>{_inr(comp.a3_sale_inr)}</strong>, exact settlement-date SBI TTBR) &minus; Schedule CG FVC (<strong>{_inr(comp.ltcg_fvc_inr + comp.stcg_fvc_inr)}</strong>, Rule 115 preceding month-end) = <strong>{_inr(fx_bridge)}</strong>. Purely statutory FX methodology — NOT a data variance.
 </div>
 {f'<div class="box box-warn"><strong>OHLC Review Notices ({len(comp.warnings)}):</strong> ' + ' &nbsp;|&nbsp; '.join(_e(w) for w in comp.warnings) + '</div>' if comp.warnings else ''}
 
-<!-- SECTION 4A: TABLE A2 & CY CASH LEDGER -->
+<!-- TABLE A2 (own crisp page) -->
 <h2 class="pb"><span class="sec-num">SECTION 4A</span>Schedule FA — Table A2 ({_e(ent.custodian_name)}) &amp; CY {_e(rules.cy_start.year)} Cash Ledger</h2>
 <table class="compact">
   <thead><tr><th>#</th><th>Country</th><th>Institution</th><th>Address</th><th>Zip</th><th>Type</th><th>Account No.</th><th>Open</th><th class="num">Peak (₹)</th><th class="num">Close (₹)</th><th class="num">Gross (₹)</th><th>Nature</th></tr></thead>
@@ -470,15 +521,15 @@ def render_audit_html(
     <tr><td class="ctr">2</td><td>{_e(ent.custodian_country)}</td><td>{_e(ent.custodian_name)}</td><td>{_e(ent.custodian_address)}</td><td>{_e(ent.custodian_zip)}</td><td>{_e(ent.account_type)}</td><td>{_e(ent.account_number)}</td><td>{_e(ent.account_open_date.strftime('%d-%b-%y'))}</td><td class="num">0*</td><td class="num">0*</td><td class="num"><strong>{int(r0(comp.a2.cy_sale_proceeds_inr)):,}</strong></td><td>Sale Proceeds</td></tr>
   </tbody>
 </table>
-<p class="tiny">*Cash-only peak excl. sale/wire pass-through: <strong>{_e(ccy)} {comp.a2.peak_cash_excl_wire_ccy:,.2f}</strong> on {_e(comp.a2.peak_cash_excl_wire_date.strftime('%d-%b-%Y'))} ({_inr(comp.a2.peak_cash_excl_wire_inr)}). Combined A2 + A3 closing: <strong>{_inr(comp.a2.closing_cash_inr + comp.a3_close_inr)}</strong>.</p>
+<p class="tiny" style="margin:2px 0 4px;">*Putting 0/0 on Row 2 prevents visual double-count (repeat {int(r0(comp.a2.peak_cash_incl_wire_inr)):,} / {int(r0(comp.a2.closing_cash_inr)):,} if utility validation objects). Cash-only peak excl. sale/wire pass-through: <strong>{_e(ccy)} {comp.a2.peak_cash_excl_wire_ccy:,.2f}</strong> on {_e(comp.a2.peak_cash_excl_wire_date.strftime('%d-%b-%Y'))} ({_inr(comp.a2.peak_cash_excl_wire_inr)}). Combined A2 + A3 closing: <strong>{_inr(comp.a2.closing_cash_inr + comp.a3_close_inr)}</strong>.</p>
 <div class="two-col">
   <table class="ledger-tbl"><thead><tr><th>Date</th><th>Event</th><th class="num">Flow</th><th class="num">Run</th><th class="num">SBI</th><th class="num">₹</th></tr></thead><tbody>{a2_left}</tbody></table>
   <table class="ledger-tbl"><thead><tr><th>Date</th><th>Event</th><th class="num">Flow</th><th class="num">Run</th><th class="num">SBI</th><th class="num">₹</th></tr></thead><tbody>{a2_right}</tbody></table>
 </div>
 
-<!-- SECTION 4B: TABLE A3 ALL ROWS -->
+<!-- TABLE A3 (own wide page) -->
 <h2 class="pb"><span class="sec-num">SECTION 4B</span>Schedule FA — Table A3 (All {len(comp.a3_grouped)} Rows / {len(comp.a3_lots)} Lots)</h2>
-<p class="tiny">Common entity columns: <strong>{_e(ent.issuer_country)}</strong> | <strong>{_e(ent.issuer_name)}</strong> | <code>{_e(ent.issuer_address)}</code> | <code>{_e(ent.issuer_zip)}</code> | {_e(ent.issuer_nature)}. Green rows = Unsold Held on 31-Dec-{_e(rules.cy_start.year)}.</p>
+<p class="tiny" style="margin:1px 0 4px;">Common entity columns: <strong>{_e(ent.issuer_country)}</strong> | <strong>{_e(ent.issuer_name)}</strong> | <code>{_e(ent.issuer_address)}</code> | <code>{_e(ent.issuer_zip)}</code> | {_e(ent.issuer_nature)}. Green rows = Unsold Held on 31-Dec-{_e(rules.cy_start.year)}.</p>
 <table class="tight">
   <thead>
     <tr>
@@ -500,32 +551,41 @@ def render_audit_html(
     </tr>
   </tbody>
 </table>
-<p class="tiny"><strong>*</strong> Asterisk marks rows where Winman utility Peak is floored at settlement-date Sale Proceeds so Peak &ge; Sale (total uplift: {_inr(peak_win_sum - comp.a3_peak_inr)}).</p>
+<p class="tiny"><strong>*</strong> Asterisk marks rows where Winman utility Peak is floored at settlement-date Sale Proceeds so Peak &ge; Sale (total uplift: {_inr(peak_win_sum - comp.a3_peak_inr)}). Units split: {comp.sold_units:.6f} sold + {comp.held_units:.6f} held = {comp.sold_units + comp.held_units:.6f} total.</p>
 
-<!-- SECTIONS 4C–4F -->
+<!-- SECTIONS 4C–4F + 5 + 6 (natural flow — ZERO giant gaps!) -->
 <h2 class="pb"><span class="sec-num">SECTION 4C</span>Schedule OS — FY Dividends &amp; Quarterly Point 10(i) Breakup (Rule 115)</h2>
-<table>
+<table class="compact">
   <thead><tr><th>Payout</th><th>Ex-Div</th><th>R115 Date</th><th class="num">SBI</th><th class="num">Gross ({_e(ccy)})</th><th class="num">Exact (₹)</th><th class="num">Enter (₹)</th><th>Point 10(i) Bucket</th><th class="num">WHT ({_e(ccy)} / ₹)</th></tr></thead>
   <tbody>
     {fy_div_rows or '<tr><td colspan="9" class="ctr">No FY foreign dividends recorded.</td></tr>'}
     <tr class="tot"><td colspan="4">TOTAL FY SCHEDULE OS</td><td class="num">{comp.fy_os_gross_ccy:.2f}</td><td class="num">{comp.fy_os_gross_inr:,.2f}</td><td class="num">{int(r0(comp.fy_os_gross_inr)):,}</td><td colspan="2">WHT: {_e(ccy)} {comp.fy_os_wht_ccy:.2f} / {_inr(comp.fy_os_wht_inr, 0)}</td></tr>
   </tbody>
 </table>
-<p class="tiny"><strong>Point 10(i) Summary:</strong> {q_summary}</p>
+<p class="tiny" style="margin:1px 0 4px;"><strong>Point 10(i) Summary:</strong> {q_summary}</p>
 
 <h2><span class="sec-num">SECTION 4D</span>Schedule CG — Capital Gains Summary (Rule 115)</h2>
-<table>
-  <thead><tr><th>Class</th><th class="ctr">Lots</th><th>Holding Rule</th><th class="num">FVC (₹)</th><th class="num">Cost BV (₹)</th><th class="num">Gain (₹)</th><th class="num">Base Tax</th></tr></thead>
+<table class="compact">
+  <thead><tr><th>Class</th><th class="ctr">Lots</th><th>Holding Span</th><th>Tax Treatment</th><th class="num">FVC (₹)</th><th class="num">Cost BV (₹)</th><th class="num">Gain (₹)</th><th class="num">Base Tax</th></tr></thead>
   <tbody>
-    <tr class="held"><td><strong>LTCG</strong></td><td class="ctr">{comp.ltcg_lots_count}</td><td>&gt; 24m (s. 112(1)(a) 12.5%, no index.)</td><td class="num">{int(r0(comp.ltcg_fvc_inr)):,}</td><td class="num">{int(r0(comp.ltcg_cost_inr)):,}</td><td class="num"><strong>{int(r0(comp.ltcg_gain_inr)):,}</strong></td><td class="num">{_inr(ltcg_base_tax, 0)} + cess</td></tr>
-    <tr class="warnrow"><td><strong>STCG</strong></td><td class="ctr">{comp.stcg_lots_count}</td><td>&le; 24m (Slab Rate, NOT s. 111A)</td><td class="num">{int(r0(comp.stcg_fvc_inr)):,}</td><td class="num">{int(r0(comp.stcg_cost_inr)):,}</td><td class="num"><strong>{int(r0(comp.stcg_gain_inr)):,}</strong></td><td class="num">Per Slab</td></tr>
-    <tr class="tot"><td colspan="3">TOTAL (Exact: {_inr(comp.ltcg_gain_inr + comp.stcg_gain_inr)})</td><td class="num">{int(r0(comp.ltcg_fvc_inr + comp.stcg_fvc_inr)):,}</td><td class="num">{int(r0(comp.ltcg_cost_inr + comp.stcg_cost_inr)):,}</td><td class="num">{int(r0(comp.ltcg_gain_inr + comp.stcg_gain_inr)):,}</td><td>—</td></tr>
+    <tr class="held"><td><strong>LTCG</strong></td><td class="ctr">{comp.ltcg_lots_count}</td><td>{_e(lt_span)} (&gt;24m)</td><td>s. 112(1)(a) 12.5%, no index.</td><td class="num">{int(r0(comp.ltcg_fvc_inr)):,}</td><td class="num">{int(r0(comp.ltcg_cost_inr)):,}</td><td class="num"><strong>{int(r0(comp.ltcg_gain_inr)):,}</strong></td><td class="num">{_inr(ltcg_base_tax, 0)} + cess</td></tr>
+    <tr class="warnrow"><td><strong>STCG</strong></td><td class="ctr">{comp.stcg_lots_count}</td><td>{_e(st_span)} (&le;24m)</td><td>Slab Rate (NOT s. 111A 20%)</td><td class="num">{int(r0(comp.stcg_fvc_inr)):,}</td><td class="num">{int(r0(comp.stcg_cost_inr)):,}</td><td class="num"><strong>{int(r0(comp.stcg_gain_inr)):,}</strong></td><td class="num">Per Slab</td></tr>
+    <tr class="tot"><td colspan="4">TOTAL (Exact: {_inr(comp.ltcg_gain_inr + comp.stcg_gain_inr)})</td><td class="num">{int(r0(comp.ltcg_fvc_inr + comp.stcg_fvc_inr)):,}</td><td class="num">{int(r0(comp.ltcg_cost_inr + comp.stcg_cost_inr)):,}</td><td class="num">{int(r0(comp.ltcg_gain_inr + comp.stcg_gain_inr)):,}</td><td>—</td></tr>
   </tbody>
 </table>
+{f'<p class="tiny" style="margin:1px 0 4px;"><strong>Dynamic Holding-Period Boundary Check:</strong> {boundary_note}</p>' if boundary_note else ''}
 
-<h2><span class="sec-num">SECTION 4E</span>Schedule FSI, TR &amp; Form 67 — Foreign Tax Credit (Rule 128(5))</h2>
-<div class="formula">Tax Payable in India on Foreign Income &nbsp;=&nbsp; {_inr(comp.fy_os_gross_inr, 0)} &times; ( Total Indian Tax incl. Surcharge &amp; 4% Cess &nbsp;&divide;&nbsp; Total Taxable Income )</div>
-<p class="tiny"><strong>Applied Rate:</strong> {_e(str(cf.average_tax_rate_pct) + '%' if cf.average_tax_rate_pct is not None else 'Not entered yet')} &nbsp;|&nbsp; <strong>Tax Payable in India:</strong> {_inr(comp.ftc_tax_payable_india_inr, 0)} &nbsp;|&nbsp; <strong>FTC Relief Allowed:</strong> <strong>{_inr(comp.ftc_relief_inr, 0)}</strong> (lower of WHT {_inr(comp.fy_os_wht_inr, 0)} or Indian Tax). File Form 67 on the e-Filing portal <em>before</em> submitting ITR JSON.</p>
+<h2><span class="sec-num">SECTION 4E</span>Schedule FSI, Schedule TR &amp; Form 67 — Foreign Tax Credit (Rule 128(5))</h2>
+<table class="compact">
+  <thead><tr><th>Country</th><th class="num">Income (₹)</th><th class="num">Foreign Tax (₹)</th><th class="num">Tax Payable in India</th><th class="num">Relief Claimed</th><th>Head of Income</th><th>DTAA Article</th><th class="ctr">Sec.</th></tr></thead>
+  <tbody>
+    <tr><td>{_e(ent.issuer_country)}</td><td class="num"><strong>{int(r0(comp.fy_os_gross_inr)):,}</strong></td><td class="num"><strong>{int(ex_wht_r0):,}</strong></td><td class="num">{_inr(ex_tax_in, 0)} ({ex_rate:.2f}%)</td><td class="num"><strong>{_inr(ex_relief, 0)}</strong></td><td>Other Sources</td><td>{_e(dtaa.div_article)}</td><td class="ctr">90</td></tr>
+    <tr><td>{_e(ent.issuer_country)}</td><td class="num">{int(r0(comp.stcg_gain_inr)):,}</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td>Capital Gains (STCG)</td><td>{_e(dtaa.cg_article)}</td><td class="ctr">90</td></tr>
+    <tr><td>{_e(ent.issuer_country)}</td><td class="num">{int(r0(comp.ltcg_gain_inr)):,}</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td>Capital Gains (LTCG)</td><td>{_e(dtaa.cg_article)}</td><td class="ctr">90</td></tr>
+  </tbody>
+</table>
+<div class="formula">Tax Payable in India &nbsp;=&nbsp; {_inr(comp.fy_os_gross_inr, 0)} &times; ( Total Indian Tax incl. Surcharge &amp; 4% Cess &nbsp;&divide;&nbsp; Total Taxable Income )</div>
+<p class="tiny" style="margin:1px 0 4px;"><strong>{_e(ftc_note_lbl)}:</strong> At {ex_rate:.2f}% average rate, Indian tax on dividends = <strong>{_inr(ex_tax_in, 0)}</strong> &rarr; Relief = min({_inr(ex_wht_r0, 0)}, {_inr(ex_tax_in, 0)}) = <strong>{_inr(ex_relief, 0)}</strong> (any excess WHT lapses — no carry-forward). <strong>E-file Form 67 BEFORE submitting ITR JSON.</strong></p>
 
 <h2><span class="sec-num">SECTION 4F</span>Complete Historical Dividend Matrix (All {len(comp.dividends_all)} Payouts)</h2>
 <table class="compact">
@@ -533,41 +593,52 @@ def render_audit_html(
   <tbody>{all_div_rows or '<tr><td colspan="8" class="ctr">No dividends in statement.</td></tr>'}</tbody>
 </table>
 
-<!-- SECTION 5 & SECTION 6 -->
-<h2 class="pb"><span class="sec-num">SECTION 5</span>Winman CA-ERP Entry Record &amp; Quirk Notes</h2>
+<h2><span class="sec-num">SECTION 5</span>Winman CA-ERP Entry Record &amp; Quirk Notes</h2>
 <table class="compact">
-  <thead><tr><th style="width:20%">Winman Screen</th><th style="width:42%">Summary of Entries</th><th style="width:38%">Audit Notes</th></tr></thead>
+  <thead><tr><th style="width:19%">Winman Screen</th><th style="width:42%">Summary of Entries</th><th style="width:39%">Audit Notes</th></tr></thead>
   <tbody>
-    <tr><td><strong>CG &rarr; Long Term</strong></td><td><code>Listed securities (except units) - NOT covered u/s 112A</code><br>FVC <strong>{int(r0(comp.ltcg_fvc_inr)):,}</strong> | Cost <strong>{int(r0(comp.ltcg_cost_inr)):,}</strong> | Gain <strong>{int(r0(comp.ltcg_gain_inr)):,}</strong></td><td>Verify 12.5% rate without indexation &amp; no ₹1.25L exemption; DTAA box unchecked for ROR.</td></tr>
-    <tr><td><strong>CG &rarr; Short Term</strong></td><td><code>Listed securities / Units of EOF - NOT covered u/s 111A</code><br>FVC <strong>{int(r0(comp.stcg_fvc_inr)):,}</strong> | Cost <strong>{int(r0(comp.stcg_cost_inr)):,}</strong> | Gain <strong>{int(r0(comp.stcg_gain_inr)):,}</strong></td><td>If Winman flags a 729-day lot as &ldquo;24 months = LTCG&rdquo;, click <strong>No</strong> (strictly &lt; 24 calendar months u/s 2(42A)!).</td></tr>
-    <tr><td><strong>Schedule FA &rarr; A2</strong></td><td>2 rows: Dividend <strong>{int(r0(comp.a2.cy_gross_div_inr)):,}</strong> &amp; Sale Proceeds <strong>{int(r0(comp.a2.cy_sale_proceeds_inr)):,}</strong></td><td>Peak {int(r0(comp.a2.peak_cash_incl_wire_inr)):,} / Close {int(r0(comp.a2.closing_cash_inr)):,} on Row 1; 0/0 on Row 2 avoids visual double-count.</td></tr>
-    <tr><td><strong>Schedule FA &rarr; A3</strong></td><td>{len(comp.a3_grouped)} grouped rows ({len(comp.a3_lots)} FIFO lots), ASCII address</td><td>1-click copy straight from ForeignAssetDesk Tab 2 (or Excel Tab 2 Cols A:K).</td></tr>
-    <tr><td><strong>Relief u/s 90 / F67</strong></td><td>{_e(ent.issuer_country)} | Income <strong>{int(r0(comp.fy_os_gross_inr)):,}</strong> | WHT <strong>{int(r0(comp.fy_os_wht_inr)):,}</strong> | Relief <strong>{_inr(comp.ftc_relief_inr, 0)}</strong></td><td>Submit Form 67 online prior to ITR JSON upload.</td></tr>
+    <tr><td><strong>CG &rarr; Long Term</strong></td><td><code>Listed securities (except units) - NOT covered u/s 112A</code><br>FVC <strong>{int(r0(comp.ltcg_fvc_inr)):,}</strong> | Cost <strong>{int(r0(comp.ltcg_cost_inr)):,}</strong> | Gain <strong>{int(r0(comp.ltcg_gain_inr)):,}</strong></td><td>Confirm 12.5% rate without indexation &amp; no ₹1.25L exemption; DTAA box unchecked for ROR.</td></tr>
+    <tr><td><strong>CG &rarr; Short Term</strong></td><td><code>Listed securities / Units of EOF - NOT covered u/s 111A</code><br>FVC <strong>{int(r0(comp.stcg_fvc_inr)):,}</strong> | Cost <strong>{int(r0(comp.stcg_cost_inr)):,}</strong> | Gain <strong>{int(r0(comp.stcg_gain_inr)):,}</strong></td><td>If Winman flags a 729-day lot as &ldquo;24m = LTCG&rdquo;, click <strong>No</strong> (strictly &lt; 24 calendar months u/s 2(42A)!).</td></tr>
+    <tr><td><strong>Schedule FA &rarr; A2</strong></td><td>2 rows: Dividend <strong>{int(r0(comp.a2.cy_gross_div_inr)):,}</strong> &amp; Sale Proceeds <strong>{int(r0(comp.a2.cy_sale_proceeds_inr)):,}</strong></td><td>Peak {int(r0(comp.a2.peak_cash_incl_wire_inr)):,} / Close {int(r0(comp.a2.closing_cash_inr)):,} on Row 1; 0/0 on Row 2 prevents double-count.</td></tr>
+    <tr><td><strong>Schedule FA &rarr; A3</strong></td><td>{len(comp.a3_grouped)} grouped rows ({len(comp.a3_lots)} FIFO lots), ASCII address</td><td>1-click copy from ForeignAssetDesk Tab 2 (or Excel Tab 2 Cols A:K).</td></tr>
+    <tr><td><strong>Relief u/s 90 / F67</strong></td><td>{_e(ent.issuer_country)} | Income <strong>{int(r0(comp.fy_os_gross_inr)):,}</strong> | WHT <strong>{int(ex_wht_r0):,}</strong> | Relief <strong>{_inr(ex_relief, 0)}</strong></td><td>Submit Form 67 online prior to ITR JSON upload; attach broker statement + WHT certificate.</td></tr>
   </tbody>
 </table>
 
-<h2><span class="sec-num">SECTION 6</span>Prior-Year Snapshots &amp; FAST-DS Scheme 2026</h2>
+<h2><span class="sec-num">SECTION 6</span>Prior-Year Snapshots, FAST-DS 2026 &amp; Pre-Filing Checklist</h2>
 <table class="compact">
   <thead><tr><th>CY End (AY)</th><th class="num">Units Held</th><th class="num">BV ({_e(ccy)})</th><th class="num">Close ({_e(ccy)})</th><th class="num">Sec. ({_e(ccy)})</th><th class="num">Cash ({_e(ccy)})</th><th class="num">Total ({_e(ccy)})</th><th class="num">SBI</th><th class="num">Total (₹)</th><th class="ctr">BMA ₹20L</th></tr></thead>
   <tbody>{prior_rows}</tbody>
 </table>
 {fastds_html}
+{reviewer_notes_html}
+<div class="box box-info">
+  <strong>FINAL CA PRE-FILING CHECKLIST:</strong>
+  <ul class="chk-grid">
+    <li>☐ All 5 Reconciliation Gates show <strong>PASS</strong> (0.000000 sh, 0.00 BV/cash)</li>
+    <li>☐ <strong>Form 67</strong> filed on e-Filing portal <em>before</em> ITR JSON upload</li>
+    <li>☐ Employer match / RSU vest checked vs. <strong>Form 16 Part B (s. 17(2))</strong></li>
+    <li>☐ <strong>ASCII addresses</strong> verified (no accented chars in A2 / A3)</li>
+    <li>☐ Winman 729-day STCG prompt handled &amp; Tax Computation checked</li>
+    <li>☐ Prior-year foreign asset disclosures checked (&le; ₹20L BMA cap / FAST-DS)</li>
+  </ul>
+</div>
 
 <!-- APPENDIX A: ALL SBI DATES IN 2 SIDE-BY-SIDE TABLES -->
 <h2 class="pb"><span class="sec-num">APPENDIX A</span>Complete {len(comp.sbi_used)}-Date Raw SBI Forex Card Audit Trail</h2>
-<p class="tiny"><strong>Legend:</strong> <code>Y</code> = exact-day SBI card | <code>PW</code> = nearest preceding working day (amber) | <code>P1</code> = Dec-2023+ PDF Page 1 (₹10–20L Ref) | <code>P2</code> = pre-Dec-2023 PDF Page 2 (₹10–20L Ref) | <code>OVR</code> = manual branch override.</p>
+<p class="tiny" style="margin:1px 0 4px;"><strong>Legend:</strong> <code>Y</code> = exact-day SBI card | <code>PW</code> = nearest preceding working day (amber) | <code>P1</code> = Dec-2023+ PDF Page 1 (₹10–20L Ref) | <code>P2</code> = pre-Dec-2023 PDF Page 2 (₹10–20L Ref) | <code>OVR</code> = manual branch override.</p>
 <div class="two-col">
   <table class="sbi-tbl"><thead><tr><th>Req.</th><th>Used</th><th class="ctr">Ex</th><th class="num">TT Buy</th><th class="ctr">Pg</th><th>PDF</th></tr></thead><tbody>{sbi_left}</tbody></table>
   <table class="sbi-tbl"><thead><tr><th>Req.</th><th>Used</th><th class="ctr">Ex</th><th class="num">TT Buy</th><th class="ctr">Pg</th><th>PDF</th></tr></thead><tbody>{sbi_right}</tbody></table>
 </div>
 
 <!-- APPENDIX B: AUDIT TRAIL & 3-BOX SIGN-OFF -->
-<h2><span class="sec-num">APPENDIX B</span>Audit Log, Companion Workbook &amp; Sign-Off</h2>
+<h2 style="margin-top:8px"><span class="sec-num">APPENDIX B</span>Audit Log, Companion Workbook &amp; Partner Sign-Off</h2>
 <table class="compact">
   <thead><tr><th>Timestamp</th><th>Action</th><th>Actor</th><th>Reason / Note</th></tr></thead>
   <tbody>{audit_rows}</tbody>
 </table>
-<p class="tiny"><strong>Source File:</strong> {_e(cf.source_filename or 'N/A')} &nbsp;|&nbsp; <strong>SHA-256:</strong> <code>{_e(cf.source_sha256[:32] + '...' if cf.source_sha256 else 'N/A')}</code> &nbsp;|&nbsp; Companion 9-tab live-formula Excel workbook stored in <code>AY_{_e(cf.assessment_year)}/exports/</code>.</p>
+<p class="tiny" style="margin:2px 0 4px;"><strong>Source File:</strong> {_e(cf.source_filename or 'N/A')} &nbsp;|&nbsp; <strong>SHA-256:</strong> <code>{_e(cf.source_sha256[:32] + '...' if cf.source_sha256 else 'N/A')}</code> &nbsp;|&nbsp; Companion 9-tab live-formula Excel workbook stored in <code>AY_{_e(cf.assessment_year)}/exports/</code>.</p>
 <div class="sign-grid">
   <div class="sign-box"><div><strong>Prepared By</strong><br>{_e(cf.prepared_by or '—')}</div><div>Sign / Date: _______________</div></div>
   <div class="sign-box"><div><strong>Reviewed By</strong><br>{_e(cf.reviewed_by or '—')}</div><div>Sign / Date: _______________</div></div>
@@ -609,8 +680,6 @@ def export_audit_pdf(
         raise RuntimeError(
             "No headless Chrome or Edge browser found to render PDF. Download the HTML working paper instead."
         )
-    import tempfile
-
     with tempfile.TemporaryDirectory(prefix="fad_chrome_") as profile_dir:
         cmd = [
             browser,

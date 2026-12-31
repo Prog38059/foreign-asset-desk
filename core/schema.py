@@ -167,6 +167,7 @@ class CaseFile(BaseModel):
     use_prev_weekday_for_rule115_if_sat: bool = False  # Sat 31-May vs Fri 30-May toggle
     use_exact_peak_floor_sale: bool = True  # Ensures Winman Peak >= Sale
     sbi_overrides: dict[str, Decimal] = Field(default_factory=dict)  # e.g. {"USD:2025-06-13": "85.80"}
+    reviewer_notes: str = ""  # Optional CA observations printed in Audit PDF Section 6
     status: CaseStatus = CaseStatus.DRAFT
     version: int = 1
     prepared_by: str = ""

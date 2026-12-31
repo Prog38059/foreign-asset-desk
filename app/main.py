@@ -349,6 +349,7 @@ class SaveCaseRequest(BaseModel):
     use_prev_weekday_for_rule115_if_sat: Optional[bool] = None
     use_exact_peak_floor_sale: Optional[bool] = None
     sbi_overrides: Optional[dict[str, str]] = None
+    reviewer_notes: Optional[str] = None
     entity: Optional[dict[str, Any]] = None
     transactions: Optional[list[dict[str, Any]]] = None
     controls: Optional[dict[str, Any]] = None
@@ -387,6 +388,8 @@ def save_case(client_id: str, ay: str, req: SaveCaseRequest):
             for k, v in req.sbi_overrides.items()
             if str(v).strip()
         }
+    if req.reviewer_notes is not None:
+        cf.reviewer_notes = req.reviewer_notes.strip()
     if req.entity is not None:
         cf.data.entity = EntityProfile.model_validate(req.entity)
     if req.transactions is not None:

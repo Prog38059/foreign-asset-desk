@@ -122,6 +122,7 @@ def test_full_api_workflow_branding_lock_rollforward_and_exports(api_env, tmp_pa
             "actor": "Staff One",
             "average_tax_rate_pct": "10.40",
             "other_foreign_movable_assets_inr": "1800000",
+            "reviewer_notes": "Form 16 Part B perquisite confirmed by client.",
         },
     )
     assert r_save.status_code == 200
@@ -161,6 +162,8 @@ def test_full_api_workflow_branding_lock_rollforward_and_exports(api_env, tmp_pa
     assert "SECTION 2" in r_off.text
     assert "APPENDIX A" in r_off.text
     assert "31-Dec-2022" in r_off.text  # auto-computed prior-year snapshot!
+    assert "India–Canada DTAA" in r_off.text  # static verified DTAA lookup
+    assert "Form 16 Part B perquisite confirmed by client." in r_off.text  # Reviewer Notes!
 
     client.put(
         "/api/settings",

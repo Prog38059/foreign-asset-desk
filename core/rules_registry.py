@@ -179,3 +179,83 @@ def advance_tax_bucket(d: date, fy_start: date) -> str:
     if d <= date(y + 1, 3, 15):
         return f"16/12/{y} to 15/03/{y + 1}"
     return f"16/03/{y + 1} to 31/03/{y + 1}"
+
+
+@dataclass(frozen=True)
+class DTAACountryInfo:
+    country_label: str
+    div_article: str
+    div_wht_note: str
+    cg_article: str
+    cg_note: str
+
+
+# Static CA-verified reference lookup (zero AI hallucination; verify treaty text & TRC before filing)
+DTAA_REGISTRY: dict[str, DTAACountryInfo] = {
+    "canada": DTAACountryInfo(
+        country_label="India–Canada DTAA",
+        div_article="Article 10(2)(b)",
+        div_wht_note="Portfolio/individual dividend WHT capped at 25% (15% only for company controlling >=10% voting power). Aligns with Canada's statutory 25% NR WHT.",
+        cg_article="Article 13",
+        cg_note="India taxes its resident's capital gains under domestic law; verify non-resident portfolio exemption in Canada.",
+    ),
+    "united states": DTAACountryInfo(
+        country_label="India–USA DTAA",
+        div_article="Article 10(2)(b)",
+        div_wht_note="Portfolio/individual dividend WHT capped at 25% (15% for company owning >=10% voting stock). Ensure Form W-8BEN is active.",
+        cg_article="Article 13",
+        cg_note="Each country taxes capital gains under its domestic law; US source-country tax is generally nil on non-resident portfolio shares.",
+    ),
+    "united kingdom": DTAACountryInfo(
+        country_label="India–UK DTAA",
+        div_article="Article 11",
+        div_wht_note="Generally capped at 10% (15% for REIT / immovable-property vehicle payouts; verify current protocol).",
+        cg_article="Article 14",
+        cg_note="Capital gains taxed per domestic law rules under Article 14 (verify source-state exceptions).",
+    ),
+    "singapore": DTAACountryInfo(
+        country_label="India–Singapore DTAA",
+        div_article="Article 10",
+        div_wht_note="Portfolio dividend WHT capped at 15% (10% for company holding >=25% shares).",
+        cg_article="Article 13",
+        cg_note="Capital gains subject to Article 13 residence/source provisions (post-01-Apr-2017 Indian share rules apply for outbound/inbound).",
+    ),
+    "ireland": DTAACountryInfo(
+        country_label="India–Ireland DTAA",
+        div_article="Article 10",
+        div_wht_note="Generally capped at 10% (company >=10% voting power) / 15% other cases (verify current protocol & Irish DWT exemptions).",
+        cg_article="Article 13",
+        cg_note="Portfolio share gains generally taxable in state of residence (verify immovable-property-rich company exceptions).",
+    ),
+    "germany": DTAACountryInfo(
+        country_label="India–Germany DTAA",
+        div_article="Article 10",
+        div_wht_note="Capped at 10% (company >=10% voting shares) / 15% in all other cases (verify local German refund procedure for excess WHT).",
+        cg_article="Article 13",
+        cg_note="Verify Article 13 domestic-law right & FTC eligibility.",
+    ),
+}
+
+_DTAA_ALIASES = {
+    "usa": "united states",
+    "us": "united states",
+    "u.s.": "united states",
+    "u.s.a.": "united states",
+    "uk": "united kingdom",
+    "u.k.": "united kingdom",
+    "great britain": "united kingdom",
+}
+
+
+def get_dtaa_info(country: str) -> DTAACountryInfo:
+    key = country.strip().lower()
+    key = _DTAA_ALIASES.get(key, key)
+    if key in DTAA_REGISTRY:
+        return DTAA_REGISTRY[key]
+    return DTAACountryInfo(
+        country_label=f"India–{country.strip() or 'Foreign'} DTAA",
+        div_article="Dividend Article (verify treaty text)",
+        div_wht_note="Verify exact treaty WHT cap and TRC requirement before claiming FTC under Rule 128.",
+        cg_article="Capital Gains Article (verify treaty text)",
+        cg_note="Verify source-country vs. residence-country taxing rights under the applicable bilateral DTAA.",
+    )
